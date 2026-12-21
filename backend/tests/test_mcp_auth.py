@@ -38,14 +38,13 @@ def test_mcp_with_bad_token_is_401(client: TestClient) -> None:
     assert r.status_code == 401
 
 
-def test_whoami_returns_the_callers_profile(client: TestClient) -> None:
+def test_get_profile_returns_the_callers_profile(client: TestClient) -> None:
     token = make_token(client, diet="eggetarian", allergens=["soy"], city="Delhi")
     headers = {**_HEADERS, "Authorization": f"Bearer {token}"}
     # Stateless mode: no initialize/session needed, each POST stands alone.
-    r = client.post("/mcp", headers=headers, content=_rpc("tools/call", {"name": "whoami", "arguments": {}}))
+    r = client.post("/mcp", headers=headers, content=_rpc("tools/call", {"name": "get_profile", "arguments": {}}))
     assert r.status_code == 200, r.text
     result = _body(r)["result"]
     assert not result.get("isError"), result
     data = result["structuredContent"]
     assert (data["diet"], data["allergens"], data["city"]) == ("eggetarian", ["soy"], "Delhi")
-    assert len(data["user_id"]) == 36

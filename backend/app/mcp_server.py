@@ -1,19 +1,27 @@
-"""MCP server (Streamable HTTP). Tools are thin wrappers over services (D-8, D-9)."""
+"""MCP server (Streamable HTTP). The tools live in mcp_tools.py (D-8, D-9, D-20)."""
 
+import json
+import logging
+from typing import Any
 from urllib.parse import urlparse
 
 from mcp.server import MCPServer
-from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import AnyHttpUrl, BaseModel
+from mcp.types import CallToolResult, TextContent
+from pydantic import AnyHttpUrl, ValidationError
 from starlette.applications import Starlette
 
 from app.auth import decode_token
 from app.config import get_settings
 from app.db import SessionLocal
+from app.errors import DomainError
+from app.mcp_tools import TOOLS, WORKFLOW
 from app.models import User
+
+logger = logging.getLogger(__name__)
 
 
 class JWTVerifier(TokenVerifier):
@@ -29,11 +37,38 @@ class JWTVerifier(TokenVerifier):
         return AccessToken(token=token, client_id=user_id, scopes=[], subject=user_id)
 
 
-class WhoAmI(BaseModel):
-    user_id: str
-    diet: str
-    allergens: list[str]
-    city: str
+def error_payload(exc: ToolError) -> dict[str, Any]:
+    """{code, message, details} for any tool failure. Never contains a stack trace or SQL."""
+    cause = exc.__cause__
+    if isinstance(cause, DomainError):
+        return cause.to_dict()
+    if isinstance(cause, ValidationError):
+        problems = [
+            {"field": ".".join(str(p) for p in e["loc"]), "problem": e["msg"]}
+            for e in cause.errors(include_url=False, include_context=False, include_input=False)
+        ]
+        text = "; ".join(f"{p['field']}: {p['problem']}" for p in problems)
+        return {"code": "INVALID_INPUT", "message": f"Invalid arguments. {text}", "details": {"problems": problems}}
+    if isinstance(cause, PermissionError):
+        return {"code": "UNAUTHENTICATED", "message": "The bearer token does not match a user.", "details": {}}
+    if cause is None:  # e.g. an unknown tool name: the SDK's own message is safe to show
+        return {"code": "TOOL_ERROR", "message": str(exc), "details": {}}
+    logger.error("tool crashed", exc_info=cause)
+    return {"code": "INTERNAL_ERROR", "message": "Unexpected server error. Nothing was changed by this call.", "details": {}}
+
+
+class TwiggyServer(MCPServer):
+    """MCPServer whose tool failures are `isError` results holding plain JSON (D-20).
+
+    The SDK's own error text is prefixed ("Error executing tool x: ..."), so it would not be JSON.
+    """
+
+    async def call_tool(self, *args: Any, **kwargs: Any) -> Any:
+        try:
+            return await super().call_tool(*args, **kwargs)
+        except ToolError as exc:
+            text = json.dumps(error_payload(exc))
+            return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
 
 
 def _allowed_hosts() -> list[str]:
@@ -46,8 +81,9 @@ def _allowed_hosts() -> list[str]:
 def create_mcp_app() -> tuple[MCPServer, Starlette]:
     """Build a fresh server + ASGI app (a factory so tests get independent session managers)."""
     base = get_settings().public_base_url.rstrip("/")
-    mcp = MCPServer(
+    mcp = TwiggyServer(
         "Twiggy Genie",
+        instructions=WORKFLOW,
         token_verifier=JWTVerifier(),
         auth=AuthSettings(
             # Required by the SDK even though we issue no OAuth tokens (D-9).
@@ -56,19 +92,8 @@ def create_mcp_app() -> tuple[MCPServer, Starlette]:
             validate_token_resource=False,
         ),
     )
-
-    @mcp.tool()
-    def whoami() -> WhoAmI:
-        """Return the authenticated user's id, diet, allergens and city."""
-        access = get_access_token()
-        if access is None:  # cannot happen over HTTP: the SDK already returned 401
-            raise PermissionError("not authenticated")
-        with SessionLocal() as db:
-            user = db.get(User, access.client_id)
-            if user is None:
-                raise PermissionError("unknown user")
-            return WhoAmI(user_id=user.id, diet=user.diet, allergens=list(user.allergens), city=user.city)
-
+    for fn, annotations in TOOLS:
+        mcp.add_tool(fn, annotations=annotations)
     app = mcp.streamable_http_app(
         streamable_http_path="/mcp",
         stateless_http=True,  # no session state in process memory (CLAUDE.md rule 3)

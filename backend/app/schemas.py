@@ -203,3 +203,18 @@ class UsualOrder(BaseModel):
     items: list[CartItemView]  # price is the price at the last order
     times_ordered: int
     last_ordered_at: datetime
+
+
+# ---- Profile and usual orders (extra MCP tools).
+
+
+class ProfileView(BaseModel):
+    diet: str
+    allergens: list[str]
+    city: str
+    delivery_address: str  # the only address an order can go to (D-7)
+    budget: int  # a soft limit: going over it only produces a warning at preview
+
+
+class UsualOrdersResult(BaseModel):
+    orders: list[UsualOrder]  # most-ordered first; may be empty for a new user
