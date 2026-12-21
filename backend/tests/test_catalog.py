@@ -241,6 +241,34 @@ def test_spice_house_7_does_not_exist_and_is_not_r007(seeded_db: Session) -> Non
     assert "R007" not in {r.id for r in lookup.similar}
 
 
+def test_name_in_another_city_is_reported_by_name_and_city_only(seeded_db: Session) -> None:
+    lookup = find_restaurants_by_name(seeded_db, make_user("Bengaluru"), "Spice House 7")
+    assert lookup.exact == [] and lookup.similar == []
+    assert {(m.name, m.city) for m in lookup.other_city_matches} == {
+        ("Spice House 64", "Hyderabad"),
+        ("Spice House 94", "Hyderabad"),
+    }
+    # No ids anywhere in the answer, so the agent has nothing to open or order from.
+    dumped = lookup.model_dump()
+    assert all(set(m) == {"name", "city"} for m in dumped["other_city_matches"]), dumped
+    assert "R064" not in lookup.model_dump_json() and "R094" not in lookup.model_dump_json()
+
+
+def test_other_city_matches_stay_empty_when_the_city_has_a_match(seeded_db: Session) -> None:
+    lookup = find_restaurants_by_name(seeded_db, make_user("Hyderabad"), "Spice House 7")
+    assert {r.id for r in lookup.similar} == {"R064", "R094"}
+    assert lookup.other_city_matches == []
+    exact = find_restaurants_by_name(seeded_db, make_user("Bengaluru"), "Dosa Junction 7")
+    assert [r.id for r in exact.exact] == ["R007"] and exact.other_city_matches == []
+
+
+def test_exact_name_in_another_city_is_listed_with_its_city(seeded_db: Session) -> None:
+    lookup = find_restaurants_by_name(seeded_db, make_user("Hyderabad"), "Dosa Junction 7")
+    assert lookup.exact == []
+    # The exact match comes first; similar "Dosa Junction N" names elsewhere follow it.
+    assert (lookup.other_city_matches[0].name, lookup.other_city_matches[0].city) == ("Dosa Junction 7", "Bengaluru")
+
+
 def test_spice_house_suggestions_come_from_the_users_city(seeded_db: Session) -> None:
     # Spice House 64 and 94 are Hyderabad restaurants (DATASET_NOTES).
     hyd = find_restaurants_by_name(seeded_db, make_user("Hyderabad"), "Spice House 7")
@@ -259,4 +287,4 @@ def test_exact_name_ignores_case_and_spacing_and_stays_in_city(seeded_db: Sessio
 
 def test_a_matching_number_alone_never_matches(seeded_db: Session) -> None:
     lookup = find_restaurants_by_name(seeded_db, make_user("Bengaluru"), "Zzz Palace 7")
-    assert lookup.exact == [] and lookup.similar == []
+    assert lookup.exact == [] and lookup.similar == [] and lookup.other_city_matches == []

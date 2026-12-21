@@ -123,10 +123,18 @@ class SearchResult(BaseModel):
     restaurants: list[SearchHit]
 
 
+class OtherCityMatch(BaseModel):
+    """A name that exists elsewhere. Deliberately no id: it can't be opened or ordered from."""
+
+    name: str
+    city: str
+
+
 class NameLookup(BaseModel):
     query: str
     exact: list[RestaurantRef]  # same name, ignoring case and spacing
     similar: list[RestaurantRef]  # suggestions only: never treat these as the answer
+    other_city_matches: list[OtherCityMatch]  # only filled when nothing matched in the user's city
 
 
 class MenuResult(BaseModel):

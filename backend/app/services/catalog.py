@@ -22,6 +22,7 @@ from app.schemas import (
     DishView,
     MenuResult,
     NameLookup,
+    OtherCityMatch,
     RestaurantCard,
     RestaurantRef,
     SearchHit,
@@ -183,10 +184,28 @@ def find_restaurants_by_name(db: Session, user: User, name: str) -> NameLookup:
     Similarity is judged on the whole name, so sharing only a number ("Spice House 7"
     vs "Dosa Junction 7") scores far below the cutoff. Suggestions are never auto-picked.
     """
+    exact, similar = _match_names(_city_restaurants(db, user), name)
+    other: list[OtherCityMatch] = []
+    if not exact and not similar:
+        # Say the name exists elsewhere (name + city only, no id) so the agent can explain
+        # "that one is in Hyderabad" without being able to open or order from it.
+        elsewhere = db.scalars(select(Restaurant).where(Restaurant.city != user.city).order_by(Restaurant.id))
+        found_exact, found_similar = _match_names(list(elsewhere), name)
+        other = [OtherCityMatch(name=r.name, city=r.city) for r in found_exact + found_similar]
+    return NameLookup(
+        query=name,
+        exact=[_ref(r) for r in exact],
+        similar=[_ref(r) for r in similar],
+        other_city_matches=other,
+    )
+
+
+def _match_names(restaurants: list[Restaurant], name: str) -> tuple[list[Restaurant], list[Restaurant]]:
+    """Split restaurants into (same name, similar name best-first, at most MAX_SUGGESTIONS)."""
     wanted = _norm(name)
     exact: list[Restaurant] = []
     scored: list[tuple[float, Restaurant]] = []
-    for r in _city_restaurants(db, user):
+    for r in restaurants:
         if _norm(r.name) == wanted:
             exact.append(r)
             continue
@@ -194,11 +213,7 @@ def find_restaurants_by_name(db: Session, user: User, name: str) -> NameLookup:
         if score >= SIMILAR_CUTOFF:
             scored.append((score, r))
     scored.sort(key=lambda s: (-s[0], s[1].id))
-    return NameLookup(
-        query=name,
-        exact=[_ref(r) for r in exact],
-        similar=[_ref(r) for _, r in scored[:MAX_SUGGESTIONS]],
-    )
+    return exact, [r for _, r in scored[:MAX_SUGGESTIONS]]
 
 
 # ---------------------------------------------------------------- menu
