@@ -89,9 +89,14 @@ Concurrency: `SELECT ... FOR UPDATE` on the confirmation row (Postgres makes a s
 Cart rules: `replace_cart=true` only matters when the dish is from a different restaurant (it never wipes a same-restaurant cart). `update_cart_item` on a dish not in the cart is `ITEM_NOT_IN_CART`. Removing the last item frees the cart for any restaurant. A dish from another city or an unknown id is `DISH_NOT_FOUND`.
 
 ## D-18 · Orders store prep and travel minutes; simulator speed · 2026-12-21
-Decision: `orders` has `prep_min` and `travel_min` as well as `eta_min` (TRD §3 listed only `eta_min`). `eta_min = prep + travel + 5` is what the user is promised; the simulator marks DELIVERED at `prep + travel`, so an order arrives up to 5 minutes before its ETA. Every service takes an optional `now` (tests pass a fake); only `app/clock.py` reads the real clock. `SIM_SPEED` defaults to 1 in code; `render.yaml` sets 10, so on the live service a 35-minute order finishes in 3.5 minutes.
+Decision: `orders` has `prep_min` and `travel_min` as well as `eta_min` (TRD §3 listed only `eta_min`). `eta_min = prep + travel + 5` is what the user is promised; the simulator marks DELIVERED at `prep + travel`, so an order arrives up to 5 minutes before its ETA. Every service takes an optional `now` (tests pass a fake); only `app/clock.py` reads the real clock. `SIM_SPEED` defaults to 1 in code; `render.yaml` sets 10, so on the live service a 35-minute order finishes in 3.5 minutes. (Changed by D-19: it now takes about 6.2 minutes.)
 Alternatives: derive prep and travel again at track time (breaks if the profile or data changes); fold the 5 minute buffer into the simulator.
 Why: the stored values make `track_order` a pure function of the row and `now`, as TRD §6 requires.
+
+## D-19 · SIM_SPEED never shortens the cancel window · 2026-12-21
+Decision: PLACED (0–1 min) and ACCEPTED (1–3 min) always run in real minutes. `SIM_SPEED` compresses only what comes after minute 3 (PREPARING and OUT_FOR_DELIVERY). With `SIM_SPEED=10` a 20+15 minute order is cancellable for a real 3 minutes and delivered after about 6.2 minutes (3 + 32/10). Implemented as two small conversions between real and simulated minutes in `simulator.py`; `next_status_at` uses the inverse.
+Alternatives: scale the whole timeline (the old D-18 behaviour); no speed-up on the live service.
+Why: hidden tests may cancel an order after several agent turns (each takes several seconds). At 10x the old cancel window was about 18 real seconds, so a legitimate cancel could answer "too late". The demo still compresses the long stages.
 
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.

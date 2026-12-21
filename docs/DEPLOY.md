@@ -12,7 +12,7 @@ The backend is one Docker web service (FastAPI + the MCP server at `/mcp`) on Re
 | `ALLOWED_ORIGINS` | no | Comma-separated browser origins for CORS (the frontend URL). |
 | `GEMINI_API_KEY`, `OPENROUTER_API_KEY` | later | LLM keys, used by the agent (not by the current endpoints). |
 | `LLM_PRIMARY`, `LLM_FALLBACK` | later | LiteLLM model names for the agent. |
-| `SIM_SPEED` | no (default 1) | Order simulator speed-up. 1 = real time, 10 = ten simulated minutes per real minute (a 35 minute order finishes in 3.5). `render.yaml` sets 10. |
+| `SIM_SPEED` | no (default 1) | Order simulator speed-up for the stages after the 3-minute cancel window (D-19). 1 = real time, 10 = ten simulated minutes per real minute (a 35 minute order finishes in about 6). `render.yaml` sets 10. |
 | `CONFIRMATION_TTL_MIN` | no (default 10) | Minutes a `preview_order` confirmation id stays valid. |
 | `HIGH_VALUE_THRESHOLD` | no (default 2000) | A total above this (₹) needs a second explicit confirmation. |
 | `DELIVERY_SPEED_KMPH`, `PICKUP_BUFFER_MIN` | no (18, 5) | ETA = prep + ceil(km / speed * 60) + buffer. |
