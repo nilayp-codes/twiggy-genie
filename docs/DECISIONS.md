@@ -113,6 +113,6 @@ Why: hidden tests call tools by these names and argument names; outside assistan
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
 - Python MCP client over HTTP with Authorization header: answered, D-10.
-- Claude Desktop remote server setup: open (TRD §15.4, day 2). Note: `AuthSettings` makes the SDK publish `/.well-known/oauth-protected-resource/mcp`, so a real client may try OAuth discovery instead of sending a static bearer header. Our tests and the agent send the header directly, which works. Check Claude Desktop / `mcp-remote --header` on day 2.
+- Claude Desktop remote server setup: answered for the bridge route, see docs/DEPLOY.md. `mcp-remote --header` with the value in `env` connects to the live `/mcp`. With a valid Bearer header the server never answers 401, so `mcp-remote` does not start its OAuth flow (it only reads our discovery document, which has no authorization endpoint behind it). The Connectors screen (OAuth only) would not work with our static tokens. Still to confirm inside the real app.
 - LiteLLM + Gemini tool calling with streaming: open (TRD §15.5).
 - Dataset fields / open hours / intents format: done, see DATASET_NOTES.md, D-6, D-7

@@ -46,3 +46,27 @@ Run it locally first: start the server with `uv run uvicorn app.main:app --port 
 ## Connecting an MCP client
 
 URL `https://<your-service>.onrender.com/mcp`, transport Streamable HTTP, header `Authorization: Bearer <token>`. Get a token from `POST /api/eval/token`.
+
+### Claude Desktop (live server, bearer token)
+
+Claude Desktop's config file only starts local (stdio) programs, and its Connectors screen uses OAuth (our server issues no OAuth tokens, D-9). So a small bridge, [`mcp-remote`](https://github.com/geelen/mcp-remote), runs locally and forwards to `/mcp` with the header. Needs Node.
+
+1. Get a token (PowerShell): `(Invoke-RestMethod -Method Post https://<service>.onrender.com/api/eval/token -ContentType application/json -Body '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}').token`
+2. Open `%APPDATA%\Claude\claude_desktop_config.json` (Claude Desktop → Settings → Developer → Edit Config) and add:
+   ```json
+   {
+     "mcpServers": {
+       "twiggy-genie": {
+         "command": "npx",
+         "args": ["-y", "mcp-remote@latest", "https://<service>.onrender.com/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+         "env": { "AUTH_HEADER": "Bearer <token>" }
+       }
+     }
+   }
+   ```
+   The header value is kept in `env` because Claude Desktop on Windows mangles spaces inside `args` (a known `mcp-remote` caveat). Note there is no space after `Authorization:`.
+3. Quit Claude Desktop fully (tray icon → Quit) and reopen it. The tools show under the connector (hammer/tools icon): 12 tools.
+4. Try: "Find a dosa place near me, add one to the cart and preview the order." It should stop at the preview and ask for your yes.
+
+If a tool call says the token is invalid, get a fresh token (an eval token is a new user each time, with its own cart and orders). The token is a secret: keep the config file out of the repo.
+Checked on 2026-12-21 against the live URL by running `npx mcp-remote@latest <url>/mcp --header "Authorization:${AUTH_HEADER}"` as a stdio program: it connected, listed the 12 tools and `get_profile` returned the profile. Not yet checked inside the Claude Desktop app itself.
