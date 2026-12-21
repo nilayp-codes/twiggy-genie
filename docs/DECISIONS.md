@@ -81,6 +81,18 @@ Decision: `seed_if_empty()` runs in the lifespan, skips when both tables have ro
 Alternatives: let a seed error crash the app; seed only from a manual command.
 Why: a crash loop on a bad seed would take down auth and `/mcp` too and hide the cause behind Render restarts. An outside check (`smoke_remote.py` requires 120 and 3000) makes a silent seed failure visible.
 
+## D-17 · place_order check order and confirmation details · 2026-12-21
+Decision: `place_order` checks in this order and raises the first failure: empty id `CONFIRMATION_REQUIRED` → unknown or another user's id `CONFIRMATION_INVALID` → already used `CONFIRMATION_USED` → expired `CONFIRMATION_EXPIRED` (`expires_at <= now`) → cart hash differs `CART_CHANGED` → closed / allergen / diet again → total above ₹2,000 and `confirm_high_value` is not exactly `true` `HIGH_VALUE_NOT_CONFIRMED`. Everything runs in one transaction; a failure never burns the id (the user can fix the cart or add the high-value flag and retry the same id). Each `preview_order` makes a new id; older ones stay valid until they expire or the cart changes.
+Alternatives: TRD §8 lists EXPIRED before USED.
+Why USED first: placing an order empties the cart, so a reused id would otherwise say `CART_CHANGED`, and after 10 minutes `EXPIRED`. "Already used" is the true answer and makes retries safe to reason about.
+Concurrency: `SELECT ... FOR UPDATE` on the confirmation row (Postgres makes a second call wait, then see `used_at`) plus `UNIQUE(orders.confirmation_id)` as the backstop; an `IntegrityError` is turned into `CONFIRMATION_USED`. SQLite ignores FOR UPDATE, so the tests cover the constraint path by switching the used-check off.
+Cart rules: `replace_cart=true` only matters when the dish is from a different restaurant (it never wipes a same-restaurant cart). `update_cart_item` on a dish not in the cart is `ITEM_NOT_IN_CART`. Removing the last item frees the cart for any restaurant. A dish from another city or an unknown id is `DISH_NOT_FOUND`.
+
+## D-18 · Orders store prep and travel minutes; simulator speed · 2026-12-21
+Decision: `orders` has `prep_min` and `travel_min` as well as `eta_min` (TRD §3 listed only `eta_min`). `eta_min = prep + travel + 5` is what the user is promised; the simulator marks DELIVERED at `prep + travel`, so an order arrives up to 5 minutes before its ETA. Every service takes an optional `now` (tests pass a fake); only `app/clock.py` reads the real clock. `SIM_SPEED` defaults to 1 in code; `render.yaml` sets 10, so on the live service a 35-minute order finishes in 3.5 minutes.
+Alternatives: derive prep and travel again at track time (breaks if the profile or data changes); fold the 5 minute buffer into the simulator.
+Why: the stored values make `track_order` a pure function of the row and `now`, as TRD §6 requires.
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
