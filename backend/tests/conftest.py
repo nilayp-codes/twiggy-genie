@@ -58,3 +58,27 @@ def seeded_db(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Session]:
     with _fresh_session(str(tmp_path_factory.mktemp("seeded")), "seeded.db") as db:
         seed(db)
         yield db
+
+
+@pytest.fixture(scope="session")
+def _shop_session(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Session]:
+    from app.seed import seed
+
+    with _fresh_session(str(tmp_path_factory.mktemp("shop")), "shop.db") as db:
+        seed(db)
+        yield db
+
+
+@pytest.fixture
+def shop(_shop_session: Session) -> Iterator[Session]:
+    """Seeded and writable. One database for the whole run, so every test makes its own users."""
+    yield _shop_session
+    _shop_session.rollback()
+
+
+@pytest.fixture(autouse=True)
+def _real_time_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A developer's .env may set SIM_SPEED; tests assume real time unless they change it."""
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "sim_speed", 1.0)

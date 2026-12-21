@@ -1,5 +1,6 @@
 """Request/response models at the HTTP boundary."""
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -142,3 +143,63 @@ class MenuResult(BaseModel):
     dishes: list[DishView]  # only dishes this user may eat
     hidden_count: int
     hidden_reasons: list[str]  # e.g. "4 hidden: contain peanut"
+
+
+# ---- Cart, confirmation and orders.
+
+
+class CartItemView(BaseModel):
+    dish_id: str
+    name: str
+    price: int
+    qty: int
+    line_total: int
+
+
+class CartView(BaseModel):
+    restaurant_id: str | None
+    restaurant_name: str | None
+    items: list[CartItemView]
+    item_count: int  # total quantity
+    subtotal: int
+    eta_min: int | None  # slowest prep + travel + pickup buffer; None for an empty cart
+    warnings: list[str]
+    version: int
+
+
+class PreviewResult(BaseModel):
+    confirmation_id: str
+    restaurant_id: str
+    restaurant_name: str
+    items: list[CartItemView]
+    total: int
+    eta_min: int
+    delivery_address: str  # always the profile's address (D-7)
+    warnings: list[str]
+    needs_high_value_confirmation: bool
+    expires_at: datetime
+    next_step: str
+
+
+class OrderView(BaseModel):
+    order_id: str
+    status: str
+    restaurant_id: str
+    restaurant_name: str
+    items: list[CartItemView]
+    total: int
+    eta_min: int
+    delivery_address: str
+    placed_at: datetime
+    cancelled_at: datetime | None
+    next_status_at: datetime | None  # when the status is next expected to change
+
+
+class UsualOrder(BaseModel):
+    """A restaurant + item combination the user has ordered before (for "your usual")."""
+
+    restaurant_id: str
+    restaurant_name: str
+    items: list[CartItemView]  # price is the price at the last order
+    times_ordered: int
+    last_ordered_at: datetime
