@@ -1,5 +1,6 @@
 """FastAPI entrypoint: REST routes plus the MCP app mounted at /mcp."""
 
+import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -7,8 +8,11 @@ from fastapi import FastAPI
 
 from app.db import init_db
 from app.mcp_server import create_mcp_app
-from app.routes import eval_token
+from app.routes import eval_token, health
 from app.seed import seed_if_empty
+
+
+logging.basicConfig(level=logging.INFO)  # so the startup seed's timing line shows in Render logs
 
 
 def create_app() -> FastAPI:
@@ -24,10 +28,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
 
-    @app.get("/health")
-    def health() -> dict[str, bool]:
-        return {"ok": True}
-
+    app.include_router(health.router)
     app.include_router(eval_token.router)
     app.mount("/", mcp_app)  # last: Mount("/") matches every path, so routes above go first
     return app

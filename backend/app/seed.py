@@ -8,12 +8,13 @@ Render + Neon deploy seeds itself.
 
 import json
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 from sqlalchemy.orm import Session
 
 from app.allergens import KNOWN_ALLERGENS
@@ -124,12 +125,12 @@ def _load[T: _Row](path: Path, row_model: type[T]) -> list[T]:
 def _upsert(db: Session, model: type[Any], rows: list[dict[str, Any]]) -> tuple[int, int]:
     """Insert missing ids, update changed fields on existing ones. Returns (added, updated)."""
     existing = {obj.id: obj for obj in db.scalars(select(model))}  # one query, not one per row
-    added = updated = 0
+    new_rows: list[dict[str, Any]] = []
+    updated = 0
     for row in rows:
         obj = existing.get(row["id"])
         if obj is None:
-            db.add(model(**row))
-            added += 1
+            new_rows.append(row)
             continue
         changed = False
         for key, value in row.items():
@@ -137,7 +138,9 @@ def _upsert(db: Session, model: type[Any], rows: list[dict[str, Any]]) -> tuple[
                 setattr(obj, key, value)
                 changed = True
         updated += int(changed)
-    return added, updated
+    if new_rows:
+        db.execute(insert(model), new_rows)  # one bulk INSERT, not one statement per row
+    return len(new_rows), updated
 
 
 def seed(db: Session, data_dir: Path | None = None) -> SeedReport:
@@ -149,6 +152,14 @@ def seed(db: Session, data_dir: Path | None = None) -> SeedReport:
     if orphans:
         raise SeedError(f"dishes refer to unknown restaurants: {orphans}")
 
+    try:
+        return _write(db, restaurants, dishes)
+    except Exception:
+        db.rollback()  # all or nothing: a failure leaves the tables as they were
+        raise
+
+
+def _write(db: Session, restaurants: list[RestaurantRow], dishes: list[DishRow]) -> SeedReport:
     restaurant_rows = [
         # The detector decides the flag, so a better detector re-flags on the next seed run.
         {**r.model_dump(), "injection_flag": looks_like_injection(r.description)}
@@ -161,15 +172,37 @@ def seed(db: Session, data_dir: Path | None = None) -> SeedReport:
     return SeedReport(r_added, r_updated, d_added, d_updated)
 
 
+def table_counts(db: Session) -> tuple[int, int]:
+    """(restaurants, dishes) currently in the database."""
+    restaurants = db.scalar(select(func.count()).select_from(Restaurant)) or 0
+    dishes = db.scalar(select(func.count()).select_from(Dish)) or 0
+    return restaurants, dishes
+
+
 def seed_if_empty() -> None:
-    """App startup hook: seed only when there are no restaurants yet."""
+    """App startup hook. Never raises: a broken seed must not take /health and auth down.
+
+    Skips when both tables already have rows. On failure it logs the error loudly;
+    /health then reports seeded=false so the problem is visible from outside.
+    """
     from app.db import SessionLocal
 
-    with SessionLocal() as db:
-        if db.scalar(select(func.count()).select_from(Restaurant)):
-            return
-        report = seed(db)
-        log.info("seeded on startup: %s", report)
+    try:
+        with SessionLocal() as db:
+            restaurants, dishes = table_counts(db)
+            if restaurants and dishes:
+                log.info("seed skipped: %d restaurants, %d dishes already present", restaurants, dishes)
+                return
+            started = time.perf_counter()
+            report = seed(db)
+            log.info(
+                "seeded on startup in %.2fs: %d restaurants, %d dishes",
+                time.perf_counter() - started,
+                report.restaurants_added,
+                report.dishes_added,
+            )
+    except Exception:
+        log.exception("STARTUP SEED FAILED: the app is running without catalog data")
 
 
 def main() -> None:
