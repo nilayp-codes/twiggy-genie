@@ -35,7 +35,7 @@ cd backend
 uv run python scripts/smoke_remote.py https://<your-service>.onrender.com
 ```
 
-It prints PASS/FAIL per check and exits non-zero on any failure. It checks `/health` (and prints how long the first request took), the eval-token endpoint (including lenient input such as `"bangalore"`, `"peanuts"`), that `/mcp` returns 401 without a token, that a legacy-style `initialize` works without a session header, and that the MCP SDK client can list tools and call `whoami`.
+It prints PASS/FAIL per check and exits non-zero on any failure. It checks `/health` (and prints how long the first request took), that `/health` reports `seeded: true` with 120 restaurants and 3000 dishes (the app seeds itself on first start; if it shows `seeded: false`, look for `STARTUP SEED FAILED` in the Render logs), the eval-token endpoint (including lenient input such as `"bangalore"`, `"peanuts"`), that `/mcp` returns 401 without a token, that a legacy-style `initialize` works without a session header, and that the MCP SDK client can list tools and call `whoami`.
 
 Run it locally first: start the server with `uv run uvicorn app.main:app --port 8000`, then `uv run python scripts/smoke_remote.py http://localhost:8000`.
 

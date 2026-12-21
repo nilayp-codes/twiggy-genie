@@ -74,6 +74,12 @@ Why: the Docker build context is `backend/` (D-13), so `data/` is not in the ima
 Decision: (1) A query is split into words; every word must appear in `dish name + cuisine` (a trailing "s" is ignored, so "biryanis" matches). It never looks at the restaurant name. (2) `cuisine` filter = case-insensitive substring of the cuisine field. (3) ETA is per dish: prep + travel + 5 min buffer. `max_eta_min` keeps only dishes that fit; a restaurant's `eta_min` is the median of its matching dishes. (4) Name lookup: exact = same name ignoring case and spacing; "similar" = whole-name similarity >= 0.75, city only, suggestions never auto-picked. (5) `get_menu` for an unknown id and for another city's restaurant both give `RESTAURANT_NOT_FOUND`.
 Alternatives: match any query word; filter by restaurant-level ETA; search names; reveal "exists in another city".
 Why: all-words matching keeps "paneer biryani" from returning every paneer dish. Per-dish ETA keeps the result consistent with the filter. Whole-name similarity means sharing only a number ("Dosa Junction 7" vs "Spice House 7") scores far below the cutoff. One error for both not-found cases avoids leaking what exists elsewhere.
+Changed on 2026-12-21: `find_restaurants_by_name` is the one exception. When nothing matches in the user's city it also returns `other_city_matches` as `{name, city}` only (no id), so the agent can say "Spice House 64 is in Hyderabad" but has nothing to open or order from. `get_menu` still gives `RESTAURANT_NOT_FOUND` for other cities.
+
+## D-16 · Startup seed never blocks boot · 2026-12-21
+Decision: `seed_if_empty()` runs in the lifespan, skips when both tables have rows, inserts with one bulk INSERT per table inside one transaction (rolled back on any error), logs its duration, and catches every exception (logged with a traceback). `/health` returns `{ok, seeded, restaurants, dishes}` and stays 200 even if the database can't be read (counts then `null`).
+Alternatives: let a seed error crash the app; seed only from a manual command.
+Why: a crash loop on a bad seed would take down auth and `/mcp` too and hide the cause behind Render restarts. An outside check (`smoke_remote.py` requires 120 and 3000) makes a silent seed failure visible.
 
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
