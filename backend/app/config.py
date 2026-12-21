@@ -30,6 +30,13 @@ class Settings(BaseSettings):
     public_base_url: str = "http://localhost:8000"
     allowed_origins: str = "http://localhost:3000"
 
+    # Delivery ETA (TRD §5): prep + ceil(distance / speed) + pickup buffer.
+    delivery_speed_kmph: float = 18.0
+    pickup_buffer_min: int = 5
+
+    # Where seed.py reads restaurants.json / dishes.json. Empty = backend/seed_data (D-14).
+    data_dir: str = ""
+
     @field_validator("database_url")
     @classmethod
     def _fix_db_url(cls, v: str) -> str:
