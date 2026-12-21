@@ -9,7 +9,12 @@ from app.config import get_settings
 
 _url = get_settings().database_url
 # SQLite needs this flag because FastAPI runs sync code in worker threads.
-_args = {"check_same_thread": False} if _url.startswith("sqlite") else {}
+_args: dict[str, object] = {}
+if _url.startswith("sqlite"):
+    _args = {"check_same_thread": False}
+else:
+    # Neon's pooled endpoint is pgbouncer; turn off psycopg's server-side prepared statements.
+    _args = {"prepare_threshold": None}
 engine = create_engine(_url, connect_args=_args, pool_pre_ping=True)
 SessionLocal = sessionmaker(engine, expire_on_commit=False)
 

@@ -1,0 +1,12 @@
+.venv
+.env
+.env.*
+!.env.example
+__pycache__
+*.pyc
+.mypy_cache
+.pytest_cache
+*.db
+tests
+scripts
+Dockerfile
