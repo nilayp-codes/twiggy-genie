@@ -29,8 +29,15 @@ def check_health(http: httpx2.Client, base: str) -> None:
     try:
         r = http.get(f"{base}/health")
         secs = time.monotonic() - start
-        report(r.status_code == 200 and r.json() == {"ok": True}, "GET /health -> 200", f"{r.status_code}")
+        body = r.json() if r.status_code == 200 else {}
+        report(r.status_code == 200 and body.get("ok") is True, "GET /health -> 200", f"{r.status_code}")
         print(f"INFO  first /health took {secs:.2f}s" + ("  (cold start?)" if secs > 5 else ""))
+        counts = (body.get("restaurants"), body.get("dishes"))
+        report(
+            body.get("seeded") is True and counts == (120, 3000),
+            "/health reports seeded, 120 restaurants, 3000 dishes",
+            f"seeded={body.get('seeded')} restaurants={counts[0]} dishes={counts[1]}",
+        )
     except httpx2.HTTPError as e:
         report(False, "GET /health -> 200", repr(e))
 
