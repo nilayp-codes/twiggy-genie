@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from app.db import init_db
 from app.mcp_server import create_mcp_app
 from app.routes import eval_token
+from app.seed import seed_if_empty
 
 
 def create_app() -> FastAPI:
@@ -16,6 +17,7 @@ def create_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         init_db()
+        seed_if_empty()  # fresh Render + Neon deploy seeds itself
         # A mounted sub-app's own lifespan never runs, so we start the session manager here.
         async with mcp.session_manager.run():
             yield
