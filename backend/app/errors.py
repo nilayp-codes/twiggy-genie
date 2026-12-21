@@ -20,8 +20,17 @@ class ErrorCode(StrEnum):
     CONFIRMATION_EXPIRED = "CONFIRMATION_EXPIRED"
     CONFIRMATION_USED = "CONFIRMATION_USED"
     CART_CHANGED = "CART_CHANGED"
-    # Lookups. Also used for a restaurant in another city, so we don't leak what exists elsewhere.
+    # Lookups. NOT_FOUND is also used for other cities' restaurants/dishes and other users' orders,
+    # so we never reveal that something exists but isn't ours to see.
     RESTAURANT_NOT_FOUND = "RESTAURANT_NOT_FOUND"
+    DISH_NOT_FOUND = "DISH_NOT_FOUND"
+    ORDER_NOT_FOUND = "ORDER_NOT_FOUND"
+    # Cart and order rules
+    CART_RESTAURANT_MISMATCH = "CART_RESTAURANT_MISMATCH"
+    CART_EMPTY = "CART_EMPTY"
+    ITEM_NOT_IN_CART = "ITEM_NOT_IN_CART"
+    INVALID_QUANTITY = "INVALID_QUANTITY"
+    CANCEL_NOT_ALLOWED = "CANCEL_NOT_ALLOWED"
 
 
 class DomainError(Exception):

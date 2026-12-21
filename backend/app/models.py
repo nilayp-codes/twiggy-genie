@@ -1,9 +1,22 @@
-"""Database tables (TRD §3): users, restaurants, dishes. Carts and orders come later."""
+"""Database tables (TRD §3): users, catalog, carts, confirmations, orders."""
 
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import JSON, Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
@@ -63,3 +76,65 @@ class Dish(Base):
     price: Mapped[int] = mapped_column(Integer)  # rupees
     prep_minutes: Mapped[int] = mapped_column(Integer)
     rating: Mapped[float] = mapped_column(Float)
+
+
+def _new_id() -> str:
+    return str(uuid.uuid4())
+
+
+class Cart(Base):
+    """One cart per user (unique user_id), holding dishes from one restaurant."""
+
+    __tablename__ = "carts"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), unique=True)
+    restaurant_id: Mapped[str | None] = mapped_column(ForeignKey("restaurants.id"), default=None)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    version: Mapped[int] = mapped_column(Integer, default=0)  # +1 on every change
+
+
+class CartItem(Base):
+    __tablename__ = "cart_items"
+    __table_args__ = (
+        CheckConstraint("qty BETWEEN 1 AND 50", name="ck_cart_items_qty"),
+        UniqueConstraint("cart_id", "dish_id", name="uq_cart_items_cart_dish"),  # one line per dish
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    cart_id: Mapped[str] = mapped_column(ForeignKey("carts.id"), index=True)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id"))
+    qty: Mapped[int] = mapped_column(Integer)
+
+
+class Confirmation(Base):
+    """Created by preview_order, consumed by place_order (TRD §8)."""
+
+    __tablename__ = "confirmations"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)  # secrets.token_urlsafe(16)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    cart_snapshot: Mapped[dict[str, Any]] = mapped_column(JSON)  # what the user was shown (audit)
+    cart_hash: Mapped[str] = mapped_column(String(64))
+    total: Mapped[int] = mapped_column(Integer)
+    needs_high_value: Mapped[bool] = mapped_column(Boolean)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+
+
+class Order(Base):
+    __tablename__ = "orders"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id"))
+    items: Mapped[list[dict[str, Any]]] = mapped_column(JSON)  # snapshot: dish id, name, price, qty
+    total: Mapped[int] = mapped_column(Integer)
+    eta_min: Mapped[int] = mapped_column(Integer)  # promised: prep + travel + pickup buffer
+    prep_min: Mapped[int] = mapped_column(Integer)  # the simulator needs these two separately
+    travel_min: Mapped[int] = mapped_column(Integer)
+    delivery_address: Mapped[str] = mapped_column(String(255))  # copied from the profile (D-7)
+    placed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    # UNIQUE: even if two place_order calls race past every check, only one order per confirmation.
+    confirmation_id: Mapped[str] = mapped_column(ForeignKey("confirmations.id"), unique=True)

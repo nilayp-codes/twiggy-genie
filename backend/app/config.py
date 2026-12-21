@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import field_validator
+from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,6 +33,14 @@ class Settings(BaseSettings):
     # Delivery ETA (TRD §5): prep + ceil(distance / speed) + pickup buffer.
     delivery_speed_kmph: float = 18.0
     pickup_buffer_min: int = 5
+
+    # Ordering rules (TRD §7-8).
+    confirmation_ttl_min: int = 10  # how long a preview's confirmation id stays valid
+    high_value_threshold: int = 2000  # a total above this (rupees) needs a second explicit yes
+
+    # Order simulator speed-up (TRD §6). 1 = real time. 10 = ten simulated minutes pass per real
+    # minute, so a 20 min prep + 15 min ride (35 sim minutes) is over in 3.5 real minutes.
+    sim_speed: float = Field(default=1.0, gt=0)
 
     # Where seed.py reads restaurants.json / dishes.json. Empty = backend/seed_data (D-14).
     data_dir: str = ""
