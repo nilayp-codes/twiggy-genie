@@ -21,3 +21,6 @@ docs/PROGRESS.md
 docs/PRD.md
 docs/TRD.md
 docs/AI_USAGE.md
+
+# Local dev databases
+*.db
