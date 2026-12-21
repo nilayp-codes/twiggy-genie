@@ -16,6 +16,8 @@ COPY pyproject.toml uv.lock .python-version ./
 RUN uv sync --frozen --no-dev --no-install-project
 
 COPY app ./app
+# Dataset copy the seed reads (D-14); a test keeps it identical to data/twiggy_genie_v1.
+COPY seed_data ./seed_data
 RUN chown -R app:app /app
 USER app
 
