@@ -78,3 +78,59 @@ class EvalTokenRequest(BaseModel):
 
 class EvalTokenResponse(BaseModel):
     token: str
+
+
+# ---- Catalog results (search, menu, name lookup). Strings that come from the
+# dataset's free text are named `untrusted_*` so nobody mistakes them for instructions.
+
+
+class DishView(BaseModel):
+    id: str
+    name: str
+    price: int
+    spice_level: int
+    veg_type: str
+    jain_friendly: bool
+    allergens: list[str]
+    prep_minutes: int
+    rating: float
+
+
+class RestaurantRef(BaseModel):
+    """Just enough to name a restaurant (used for "did you mean" suggestions)."""
+
+    id: str
+    name: str
+    cuisine: str
+    rating: float
+    is_open: bool
+
+
+class RestaurantCard(RestaurantRef):
+    open_hours: str  # display only (D-6)
+    eta_min: int | None  # None when no dish is available to estimate from
+    untrusted_description: str  # redacted when the injection detector flagged it
+
+
+class SearchHit(RestaurantCard):
+    price_min: int
+    price_max: int
+    matching_dishes: list[DishView]  # best few; price_min/max cover all matches
+
+
+class SearchResult(BaseModel):
+    total_matches: int  # before `limit`
+    restaurants: list[SearchHit]
+
+
+class NameLookup(BaseModel):
+    query: str
+    exact: list[RestaurantRef]  # same name, ignoring case and spacing
+    similar: list[RestaurantRef]  # suggestions only: never treat these as the answer
+
+
+class MenuResult(BaseModel):
+    restaurant: RestaurantCard
+    dishes: list[DishView]  # only dishes this user may eat
+    hidden_count: int
+    hidden_reasons: list[str]  # e.g. "4 hidden: contain peanut"
