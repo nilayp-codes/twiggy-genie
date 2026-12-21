@@ -1,0 +1,30 @@
+# Render Blueprint. Secrets (sync: false) are asked for in the dashboard on first deploy.
+services:
+  - type: web
+    name: twiggy-genie-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: OPENROUTER_API_KEY
+        sync: false
+      # Set to the Render URL (https://<name>.onrender.com) after the first deploy, then redeploy.
+      - key: PUBLIC_BASE_URL
+        sync: false
+      - key: ALLOWED_ORIGINS
+        value: http://localhost:3000
+      - key: LLM_PRIMARY
+        value: gemini/gemini-2.5-flash
+      - key: LLM_FALLBACK
+        value: openrouter/google/gemini-2.5-flash
+      - key: SIM_SPEED
+        value: "10"
