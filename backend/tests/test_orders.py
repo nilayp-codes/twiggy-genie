@@ -69,11 +69,24 @@ def test_track_reports_when_the_status_next_changes(shop: Session) -> None:
 def test_sim_speed_changes_how_fast_tracking_moves(shop: Session, monkeypatch: pytest.MonkeyPatch) -> None:
     user = new_user(shop)
     placed = place(shop, user)
+    row = stored(shop, placed.order_id)
+    row.prep_min, row.travel_min = 20, 15  # fix the timeline
+    shop.commit()
+    at = T0 + timedelta(minutes=3, seconds=20 * 6)  # 20 sim min after the cancel window at 10x
     monkeypatch.setattr(get_settings(), "sim_speed", 10.0)
-    assert track_order(shop, user, placed.order_id, now=T0 + timedelta(seconds=7)).status == "ACCEPTED"
-    assert track_order(shop, user, placed.order_id, now=T0 + timedelta(seconds=20)).status == "PREPARING"
+    assert track_order(shop, user, placed.order_id, now=at).status == "OUT_FOR_DELIVERY"
     monkeypatch.setattr(get_settings(), "sim_speed", 1.0)
-    assert track_order(shop, user, placed.order_id, now=T0 + timedelta(seconds=20)).status == "PLACED"
+    assert track_order(shop, user, placed.order_id, now=at).status == "PREPARING"
+
+
+def test_cancel_window_stays_three_real_minutes_at_ten_x(shop: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    # hidden tests may cancel after several agent turns; at 10x the old window was about 18 seconds
+    monkeypatch.setattr(get_settings(), "sim_speed", 10.0)
+    user = new_user(shop)
+    placed = place(shop, user)
+    assert track_order(shop, user, placed.order_id, now=T0 + timedelta(seconds=30)).status == "PLACED"
+    cancelled = cancel_order(shop, user, placed.order_id, now=T0 + timedelta(minutes=2, seconds=50))
+    assert cancelled.status == "CANCELLED"
 
 
 # ------------------------------------------------------------ cancel

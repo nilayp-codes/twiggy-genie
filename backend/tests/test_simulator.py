@@ -51,16 +51,33 @@ def test_cancelled_stays_frozen_at_any_time() -> None:
         assert result.next_change_at is None
 
 
-def test_sim_speed_scales_the_whole_timeline() -> None:
-    # speed 10: boundaries come 10x sooner: 6 s, 18 s, 120 s, 210 s
-    assert status_at(5.9, speed=10) == OrderStatus.PLACED
-    assert status_at(6, speed=10) == OrderStatus.ACCEPTED
-    assert status_at(18, speed=10) == OrderStatus.PREPARING
-    assert status_at(120, speed=10) == OrderStatus.OUT_FOR_DELIVERY
-    assert status_at(209, speed=10) == OrderStatus.OUT_FOR_DELIVERY
-    assert status_at(210, speed=10) == OrderStatus.DELIVERED  # 3.5 real minutes in total
-    nxt = compute_status(T0, None, PREP, RIDE, T0, 10).next_change_at
-    assert nxt == T0 + timedelta(seconds=6)
+def test_sim_speed_leaves_the_cancel_window_in_real_minutes() -> None:
+    # speed 10: PLACED and ACCEPTED keep their real boundaries (60 s, 180 s) ...
+    assert status_at(59, speed=10) == OrderStatus.PLACED
+    assert status_at(60, speed=10) == OrderStatus.ACCEPTED
+    assert status_at(179, speed=10) == OrderStatus.ACCEPTED
+    assert status_at(180, speed=10) == OrderStatus.PREPARING
+    # ... and only the rest is compressed: 6 real seconds per simulated minute after minute 3
+    assert status_at(180 + 16.9 * 6, speed=10) == OrderStatus.PREPARING
+    assert status_at(180 + 17 * 6, speed=10) == OrderStatus.OUT_FOR_DELIVERY
+    assert status_at(180 + 31.9 * 6, speed=10) == OrderStatus.OUT_FOR_DELIVERY
+    assert status_at(180 + 32 * 6, speed=10) == OrderStatus.DELIVERED  # 6.2 real minutes in total
+
+
+def test_next_change_time_follows_the_split_clock() -> None:
+    def nxt(seconds: float) -> datetime | None:
+        return compute_status(T0, None, PREP, RIDE, T0 + timedelta(seconds=seconds), 10).next_change_at
+
+    assert nxt(0) == T0 + timedelta(minutes=1)  # not 6 s: the cancel window is real time
+    assert nxt(60) == T0 + timedelta(minutes=3)
+    assert nxt(180) == T0 + timedelta(minutes=3, seconds=17 * 6)
+    assert nxt(180 + 17 * 6) == T0 + timedelta(minutes=3, seconds=32 * 6)
+
+
+def test_cancel_window_is_three_real_minutes_at_any_speed() -> None:
+    for speed in (1, 10, 100):
+        assert status_at(179, speed=speed) in (OrderStatus.PLACED, OrderStatus.ACCEPTED)
+        assert status_at(180, speed=speed) == OrderStatus.PREPARING
 
 
 def test_same_inputs_always_give_the_same_answer() -> None:

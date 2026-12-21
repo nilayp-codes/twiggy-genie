@@ -8,8 +8,9 @@ Timeline in *simulated* minutes after `placed_at`:
     after that        DELIVERED
 A cancelled order is CANCELLED forever, whatever `now` is.
 
-`sim_speed` squeezes the timeline for demos: real seconds * sim_speed = simulated seconds.
-With 1 the order runs in real time; with 10, ten simulated minutes pass per real minute.
+`sim_speed` squeezes only the part after the cancel window (D-19). PLACED and ACCEPTED always
+take real minutes, so the order can be cancelled for a real 3 minutes at any speed. After minute 3
+the clock runs `sim_speed` times faster: with 10, ten simulated minutes pass per real minute.
 """
 
 from dataclasses import dataclass
@@ -57,11 +58,25 @@ def compute_status(
         (prepared_at, OrderStatus.OUT_FOR_DELIVERY),
         (prepared_at + travel_min, OrderStatus.DELIVERED),
     ]
-    elapsed_sim_min = (now - placed_at).total_seconds() * sim_speed / 60
+    elapsed_sim_min = _real_to_sim_min((now - placed_at).total_seconds() / 60, sim_speed)
     status = OrderStatus.PLACED
     for start_min, next_status in boundaries:
         if elapsed_sim_min < start_min:
-            real_seconds = start_min * 60 / sim_speed
-            return SimResult(status, placed_at + timedelta(seconds=real_seconds))
+            real_min = _sim_to_real_min(start_min, sim_speed)
+            return SimResult(status, placed_at + timedelta(minutes=real_min))
         status = next_status
     return SimResult(status, None)
+
+
+def _real_to_sim_min(real_min: float, sim_speed: float) -> float:
+    # Until the cancel window closes, 1 real minute = 1 simulated minute; after it, sim_speed.
+    if real_min <= PREPARE_AFTER_MIN:
+        return real_min
+    return PREPARE_AFTER_MIN + (real_min - PREPARE_AFTER_MIN) * sim_speed
+
+
+def _sim_to_real_min(sim_min: float, sim_speed: float) -> float:
+    """Inverse of _real_to_sim_min, used to say when the next status change happens."""
+    if sim_min <= PREPARE_AFTER_MIN:
+        return sim_min
+    return PREPARE_AFTER_MIN + (sim_min - PREPARE_AFTER_MIN) / sim_speed
