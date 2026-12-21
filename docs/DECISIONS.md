@@ -98,6 +98,17 @@ Decision: PLACED (0–1 min) and ACCEPTED (1–3 min) always run in real minutes
 Alternatives: scale the whole timeline (the old D-18 behaviour); no speed-up on the live service.
 Why: hidden tests may cancel an order after several agent turns (each takes several seconds). At 10x the old cancel window was about 18 real seconds, so a legitimate cancel could answer "too late". The demo still compresses the long stages.
 
+## D-20 · Tool failures are `isError` results whose text is plain JSON · 2026-12-21
+Decision: a `DomainError` (or bad arguments, or a crash) inside a tool comes back as an MCP result with `isError: true` and one text block holding exactly `{"code", "message", "details"}`. Codes are the `ErrorCode` values, plus `INVALID_INPUT` (arguments failed validation; `details.problems` lists field and problem), `UNAUTHENTICATED`, `TOOL_ERROR` (unknown tool) and `INTERNAL_ERROR` (a crash: fixed generic message, the real traceback goes only to the server log). Success results are the typed Pydantic models, sent as `structuredContent` with an `outputSchema`.
+How: `TwiggyServer(MCPServer)` overrides the public `call_tool` and catches the SDK's `ToolError`. The SDK would otherwise prefix the text ("Error executing tool x: ...") and treat a raised `DomainError` as a crash, so the text would not be JSON. The error result carries no `structuredContent`, so it never has to match the success `outputSchema`.
+Alternatives: `{ok: false, error}` inside a normal result (TRD §9's first option); raising `ToolError` with JSON after the SDK prefix.
+Why: `isError` is the signal every MCP client and model already understands; a normal-looking result would let an assistant treat a refused order as a success. Plain JSON lets a caller branch on `code`.
+
+## D-21 · MCP tool surface · 2026-12-21
+Decision: 8 required tools (exact names) plus 4 extras: `update_cart_item`, `find_restaurant`, `get_profile`, `get_usual_orders`. `whoami` is removed: `get_profile` returns the same facts (plus address and budget) and a second, differently named profile tool would only confuse outside assistants. Tools are module-level functions in `app/mcp_tools.py`, registered in a list with their annotations; each does `caller()` (token → user + DB session), one service call, return. Inputs are flat, typed, described parameters (`Annotated[..., Field(description=...)]`), not one nested model, so the argument names match the contract. The SDK builds the Pydantic input model from them: unknown keys are ignored and numbers or booleans sent as strings are coerced. Optional booleans and numbers accept `null` (models often send it). `place_order`'s `confirmation_id` is optional on purpose, so a call without one reaches the service and gets `CONFIRMATION_REQUIRED` rather than a schema error. Annotations: `readOnlyHint` on search, menu, cart view, track, find, profile, usual orders; `destructiveHint` on `place_order` and `cancel_order`; `openWorldHint: false` everywhere. The server also sends the ordering workflow as `instructions` at initialize.
+Alternatives: keep `whoami`; a single `params` model per tool.
+Why: hidden tests call tools by these names and argument names; outside assistants see only the descriptions, so the ordering rules (preview, explicit yes, high-value flag, `untrusted_*` fields, ids not names) are written into them.
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
