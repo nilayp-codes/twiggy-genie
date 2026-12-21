@@ -1,0 +1,23 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+.next/
+.mypy_cache/
+.pytest_cache/
+backend/evals/reports/*.json
+
+# Personal working files: local only, never pushed.
+# Reader-facing docs (README.md, ARCHITECTURE.md, docs/DECISIONS.md,
+# docs/DATASET_NOTES.md, docs/EVAL_LOG.md) ARE committed.
+CLAUDE.md
+.claude/
+docs/PLAN.md
+docs/PROGRESS.md
+docs/PRD.md
+docs/TRD.md
+docs/AI_USAGE.md
