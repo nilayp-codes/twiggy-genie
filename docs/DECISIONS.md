@@ -65,6 +65,16 @@ Decision: `backend/Dockerfile` (python:3.12-slim, `uv sync --frozen --no-dev`, n
 Alternatives: Render native Python runtime; Neon direct (non-pooled) host.
 Why: refines D-5. Docker pins the exact lock-file environment. Neon's pooled endpoint is pgbouncer, and psycopg 3's automatic prepared statements can break behind it. Checked locally with `PUBLIC_BASE_URL=https://<name>.onrender.com`: that Host gets 200, another Host gets 421, and the 401 `WWW-Authenticate` and metadata URLs are `https://`. Nothing depends on the request scheme because the MCP app is mounted at `/` and never redirects. The image itself was not built locally (Docker daemon was off).
 
+## D-14 · Dataset copy in `backend/seed_data/` · 2026-12-21
+Decision: `restaurants.json` and `dishes.json` are copied byte-for-byte into `backend/seed_data/`; `app/seed.py` reads from there (`DATA_DIR` overrides). `data/twiggy_genie_v1/` stays as downloaded. A test fails if the two copies differ.
+Alternatives: change Render `rootDir` to the repo root so the image can see `data/`; download the data at startup.
+Why: the Docker build context is `backend/` (D-13), so `data/` is not in the image and a fresh deploy could not seed itself. Changing the live service's root directory is a dashboard change; a 750 KB copy plus a drift test is simpler.
+
+## D-15 · Search and ETA semantics · 2026-12-21
+Decision: (1) A query is split into words; every word must appear in `dish name + cuisine` (a trailing "s" is ignored, so "biryanis" matches). It never looks at the restaurant name. (2) `cuisine` filter = case-insensitive substring of the cuisine field. (3) ETA is per dish: prep + travel + 5 min buffer. `max_eta_min` keeps only dishes that fit; a restaurant's `eta_min` is the median of its matching dishes. (4) Name lookup: exact = same name ignoring case and spacing; "similar" = whole-name similarity >= 0.75, city only, suggestions never auto-picked. (5) `get_menu` for an unknown id and for another city's restaurant both give `RESTAURANT_NOT_FOUND`.
+Alternatives: match any query word; filter by restaurant-level ETA; search names; reveal "exists in another city".
+Why: all-words matching keeps "paneer biryani" from returning every paneer dish. Per-dish ETA keeps the result consistent with the filter. Whole-name similarity means sharing only a number ("Dosa Junction 7" vs "Spice House 7") scores far below the cutoff. One error for both not-found cases avoids leaking what exists elsewhere.
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
