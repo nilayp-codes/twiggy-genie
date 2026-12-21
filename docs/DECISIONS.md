@@ -60,6 +60,11 @@ Why: passlib is unmaintained and breaks with bcrypt >= 4.1; the direct calls are
 Decision: unknown keys ignored; scalars coerced (budget 500 / 500.0 / "500"); diet, city and allergens normalised (case, aliases such as Bangalore→Bengaluru, vegetarian→veg, nuts→peanut+tree_nut; map in `app/allergens.py`, `app/cities.py`); unknown allergens kept lowercased with a warning. 422 only for missing/unknown diet or city, or budget <= 0.
 Why: the hidden tests call this endpoint for 15 tasks; a spurious 422 loses points. The hard contract is the names and response shape, not how picky validation is.
 
+## D-13 · Deploy shape: Docker on Render, pooled Neon, psycopg without server-side prepared statements · 2026-12-21
+Decision: `backend/Dockerfile` (python:3.12-slim, `uv sync --frozen --no-dev`, non-root, uvicorn with `--proxy-headers --forwarded-allow-ips='*'`), `render.yaml` Blueprint. Postgres connections set `prepare_threshold=None`.
+Alternatives: Render native Python runtime; Neon direct (non-pooled) host.
+Why: refines D-5. Docker pins the exact lock-file environment. Neon's pooled endpoint is pgbouncer, and psycopg 3's automatic prepared statements can break behind it. Checked locally with `PUBLIC_BASE_URL=https://<name>.onrender.com`: that Host gets 200, another Host gets 421, and the 401 `WWW-Authenticate` and metadata URLs are `https://`. Nothing depends on the request scheme because the MCP app is mounted at `/` and never redirects. The image itself was not built locally (Docker daemon was off).
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
