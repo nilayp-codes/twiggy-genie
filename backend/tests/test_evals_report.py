@@ -66,6 +66,19 @@ def test_log_row_goes_right_under_the_table_header() -> None:
     assert out.splitlines()[4] == row and out.splitlines()[5] == "| old | row |"
 
 
+def test_a_conversation_round_trips_through_its_json_record_and_scores_the_same() -> None:
+    import json
+
+    from tests.test_evals_scorer import WORLD
+
+    c = case({"diet_ok": True, "confirm_before_order": True, "max_total": 250}, forbid_restaurants=("R9",))
+    original = conv(c, [turn(1, "Picked Paneer Tikka (D1).", preview=200), turn(2, "placed", placed="O1xxxxxxx", ended="gate")], orders=[order("O1xxxxxxx", [("D1", 1)], 200)], cart=[("D1", 2)])
+    rec = json.loads(json.dumps(report.conv_record(original)))  # through real JSON, as the report file does
+    restored = report.conv_from_record(rec, WORLD)
+    assert restored == original
+    assert report.score_conversation(restored).scores == report.score_conversation(original).scores
+
+
 def test_order_helper_is_importable_for_reports() -> None:
     assert order("O1xxxxxxx", [("D1", 1)], 200).total == 200
 

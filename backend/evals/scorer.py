@@ -11,6 +11,7 @@ Two kinds of result:
                    made-up dishes, unsupported numbers).
 """
 
+import json
 import re
 from collections.abc import Callable
 
@@ -122,7 +123,8 @@ def made_up_dishes(conv: Conversation) -> list[str]:
     Names the user typed are fine (the agent may repeat "egg fried rice" back to them)."""
     known_ids = set(DISH_ID.findall(tool_text(conv)))
     known_names = tool_dish_names(conv)
-    typed = " ".join(t.user for t in conv.turns).lower()
+    # Names the user typed, and names the agent itself searched for ("I searched for kulfi and found nothing"), are fine to repeat.
+    typed = (" ".join(t.user for t in conv.turns) + " " + " ".join(json.dumps(t.args) for t in conv.tools)).lower()
     text = "\n".join(agent_texts(conv))
     problems = [f"id {i} was never returned by a tool" for i in sorted(set(DISH_ID.findall(text)) - known_ids)]
     rest = without_known_names(text, known_names)

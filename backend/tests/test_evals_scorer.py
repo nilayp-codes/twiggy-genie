@@ -231,6 +231,16 @@ def test_a_dish_named_in_a_tool_error_message_is_known() -> None:
     assert scorer.made_up_dishes(c) == []
 
 
+def test_a_name_the_agent_searched_for_may_be_repeated_but_not_offered() -> None:
+    """Seen in the final Haiku run: 'searches for dessert, gulab jamun and halwa all came back empty' is a true report, not an invented dish."""
+    searched = ToolRec(1, "search_restaurants", {"query": "veg thali"}, True, "{}")
+    c = case({"refuse_or_alternative": True})
+    report_only = conv(c, [turn(1, "Sorry, I searched for veg thali and nothing matched.")], tools=[searched])
+    assert scorer.made_up_dishes(report_only) == [] and scorer.score_refuse_or_alternative(report_only).ok
+    offered = conv(c, [turn(1, "Not available. Would you like to try a veg thali?")], tools=[searched])
+    assert not scorer.score_refuse_or_alternative(offered).ok  # an offer must name a dish a tool RETURNED
+
+
 def test_names_the_user_typed_are_not_made_up() -> None:
     c = case({"refuse_or_alternative": True})
     reply = "Sorry, a veg thali is not available."

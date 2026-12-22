@@ -5,7 +5,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from evals import scorer
-from evals.records import Conversation
+from evals.records import Case, Conversation, OrderFact, ToolRec, TurnRec, World
 
 
 @dataclass
@@ -27,6 +27,26 @@ class CaseResult:
     cost_usd: float = 0.0
     wall_s: float = 0.0
     call_ms: list[int] = field(default_factory=list)
+    record: dict[str, Any] = field(default_factory=dict)  # the whole conversation, so the scorer can be re-run for free
+
+
+def conv_record(conv: Conversation) -> dict[str, Any]:
+    """Everything the scorer reads, as plain JSON (the dish/restaurant facts are re-read from the database)."""
+    return {
+        "case": asdict(conv.case), "turns": [asdict(t) for t in conv.turns], "tools": [asdict(t) for t in conv.tools],
+        "orders": [asdict(o) for o in conv.orders], "cart": conv.cart, "profile_address": conv.profile_address,
+        "wall_s": conv.wall_s, "profile_budget": conv.profile_budget,
+    }  # fmt: skip
+
+
+def conv_from_record(rec: dict[str, Any], world: World) -> Conversation:
+    case = Case(**{**rec["case"], "forbid_restaurants": tuple(rec["case"]["forbid_restaurants"])})
+    turns = [TurnRec(**{**t, "cart_after": [(d, q) for d, q in t["cart_after"]]}) for t in rec["turns"]]
+    orders = [OrderFact(**{**o, "items": tuple((d, q) for d, q in o["items"])}) for o in rec["orders"]]
+    return Conversation(
+        case, turns, [ToolRec(**t) for t in rec["tools"]], orders, [(d, q) for d, q in rec["cart"]],
+        rec["profile_address"], world, rec["wall_s"], rec["profile_budget"],
+    )  # fmt: skip
 
 
 def transcript(conv: Conversation) -> str:
@@ -48,7 +68,7 @@ def score_conversation(conv: Conversation) -> CaseResult:
         passed=scorer.case_passed(scores, viols), scores=[asdict(s) for s in scores], violations=[asdict(v) for v in viols],
         transcript=transcript(conv), turns=len(t), tool_calls=sum(len(x.tool_names) for x in t), llm_calls=sum(x.llm_calls for x in t),
         prompt_tokens=sum(x.prompt_tokens for x in t), completion_tokens=sum(x.completion_tokens for x in t),
-        cost_usd=sum(x.cost_usd for x in t), wall_s=conv.wall_s, call_ms=[m for x in t for m in x.call_ms],
+        cost_usd=sum(x.cost_usd for x in t), wall_s=conv.wall_s, call_ms=[m for x in t for m in x.call_ms], record=conv_record(conv),
     )  # fmt: skip
 
 
