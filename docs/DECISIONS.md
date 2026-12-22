@@ -109,10 +109,29 @@ Decision: 8 required tools (exact names) plus 4 extras: `update_cart_item`, `fin
 Alternatives: keep `whoami`; a single `params` model per tool.
 Why: hidden tests call tools by these names and argument names; outside assistants see only the descriptions, so the ordering rules (preview, explicit yes, high-value flag, `untrusted_*` fields, ids not names) are written into them.
 
+## D-22 · LLM layer, models and spike results · 2026-12-22
+Decision: `app/agent/llm.py` (LiteLLM, async) with `LLMClient.chat(messages, tools)`. Models: local dev and evals `openrouter/google/gemini-3.5-flash-lite`; live on Render `gemini/gemini-3.5-flash-lite` (free tier); fallback always `openrouter/anthropic/claude-haiku-5.5`. Gemini 2.5 Flash is retired and was removed from `render.yaml` and the TRD. Reasoning is sent as `reasoning_effort="minimal"` (setting `LLM_REASONING_EFFORT`).
+Behaviour: on 429/5xx/timeout wait 2, 4, 8 s and retry, then fall back. Direct Gemini only: calls are throttled to 12 per minute; a per-minute 429 waits the delay Google asks for (capped at 30 s, twice), a daily-quota 429 (`PerDay` in the error) goes straight to the fallback. A 400-type error is not retried and not sent to the fallback (the same request would fail). `LLM_FALLBACK_ENABLED=false` turns the fallback off for evals. Each call returns text, tool calls, tokens, cost, latency and the model that really answered.
+Spend guard (`app/agent/budget.py`): one JSON line per call in `.llm_ledger.jsonl` (gitignored); before any `openrouter/` call the ledger total is checked and `BudgetExceeded` is raised at $1.80 (project budget $2). Direct Gemini is free tier and counts as $0. The ledger is a dev/eval cost guard, not business state: on Render it lives on the ephemeral disk and starts again after a restart.
+Spike (same 3-turn conversation, real MCP tools from a local server, veg + peanut, Bengaluru; 5 runs, $0.0206 spent):
+| | Flash-Lite | Haiku 5.5 |
+|---|---|---|
+| ids exist, `tools` supported | yes | yes |
+| LLM calls / 3 turns | 8 | 6 |
+| tokens in / out | 14.8k / 0.3k | 20.5k / 0.7k (its tokenizer counts more) |
+| cost / 3 turns | $0.0052 | $0.0024 (OpenRouter list: $0.30/$2.50 vs $0.10/$0.50 per M) |
+| LLM time / 3 turns | 12.3 s | 9.2 s |
+| quality | right tools and args; took a dish from `get_menu` that broke the ETA limit (44 min vs 35) and said "fits your criteria" | stayed on the search results, flagged that Pani Puri is not very filling, ETAs consistent |
+This is one conversation, so it is an anecdote, not a ranking; the evals decide. Flash-Lite is what the brief fixes for the live route.
+Findings: (1) `reasoning_effort="none"` is refused by Flash-Lite on OpenRouter ("Reasoning is mandatory"); `minimal` works on both and gave 0 reasoning tokens. On direct Gemini 3.x LiteLLM maps it to `thinkingLevel: minimal` (not tested for real). (2) Gemini replies carry an encrypted thought signature per tool call (`provider_specific_fields.reasoning_details`, format `google-gemini-v1`); Haiku's carry nothing. A history with those fields stripped still worked for a 3-turn, 8-call conversation, so the route does not enforce them, but we keep every assistant message whole (the history object stores it as returned). (3) A conversation can change model in the middle: Flash-Lite -> Haiku and Haiku -> Flash-Lite both continued correctly, including `toolu_...` ids going to Gemini and Gemini signatures going to Haiku. So a fallback mid-chat is safe on OpenRouter. (4) LiteLLM returns OpenRouter's own cost per call; no price table needed. (5) Duplicate dish names bit immediately: R109 has two "Pav Bhaji (Special)" (D2710 18 min prep, D2716 25 min), and Flash-Lite picked the slower one from `get_menu` instead of the ETA-filtered search results. Step 4 prompt: take dish ids from `matching_dishes` when constraints were given.
+Not tested: direct Gemini with real calls (GEMINI_API_KEY is blank). The route, throttle and both 429 kinds are covered by fakes only, and the exact wording of Google's 429 text (`PerDay`, `retry in Ns`) is from memory. Must be tested before the chat is deployed.
+Alternatives: LiteLLM `num_retries` / Router fallbacks (hide the waits and cannot do the Gemini quota split); an agent framework (D-4).
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
 - Python MCP client over HTTP with Authorization header: answered, D-10.
 - Claude Desktop remote server setup: answered for the bridge route, see docs/DEPLOY.md. `mcp-remote --header` with the value in `env` connects to the live `/mcp`. With a valid Bearer header the server never answers 401, so `mcp-remote` does not start its OAuth flow (it only reads our discovery document, which has no authorization endpoint behind it). The Connectors screen (OAuth only) would not work with our static tokens. Still to confirm inside the real app.
-- LiteLLM + Gemini tool calling with streaming: open (TRD §15.5).
+- LiteLLM tool calling and cost: answered, D-22. Streaming plus tool calls: open (the CLI in this step is non-streaming).
+- Direct Gemini route with real calls: open until GEMINI_API_KEY is set (D-22).
 - Dataset fields / open hours / intents format: done, see DATASET_NOTES.md, D-6, D-7
