@@ -1,0 +1,49 @@
+"""Everything the agent remembers between turns, as one serialisable object.
+
+`run_turn(state, text)` takes a ConversationState and returns a new one. There are no module
+globals, so the same code serves the CLI, the evals and the chat route, and the object can be
+stored as JSON (a `conversations` row later) and loaded on any server instance.
+
+This object holds the confirmation id of a shown preview. It must stay on the server: never send
+it to the browser or put it in a prompt.
+"""
+
+from datetime import datetime
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+from app.schemas import ProfileView
+
+
+class Limits(BaseModel):
+    """What the user asked for in the latest search (D-23). Checked in code at preview time."""
+
+    max_price: int | None = None  # rupees; applies to the whole cart total
+    max_eta_min: int | None = None
+
+
+class PendingPreview(BaseModel):
+    """A preview the user has seen and has not yet answered."""
+
+    confirmation_id: str
+    total: int
+    eta_min: int
+    needs_high_value: bool  # total above Rs 2,000: a second yes is needed
+    expires_at: datetime
+    shown_turn: int  # the turn in which it was shown; a yes only counts in a LATER turn
+
+
+class PendingCancel(BaseModel):
+    order_id: str
+    asked_turn: int
+
+
+class ConversationState(BaseModel):
+    turn: int = 0
+    messages: list[dict[str, Any]] = Field(default_factory=list)  # OpenAI-style, without the system prompt
+    profile: ProfileView | None = None
+    limits: Limits = Field(default_factory=Limits)
+    pending_preview: PendingPreview | None = None
+    high_value_asked: bool = False  # the "are you sure about this amount?" question was asked
+    pending_cancel: PendingCancel | None = None
