@@ -54,6 +54,11 @@ class Settings(BaseSettings):
     llm_budget_stop_usd: float = 1.80  # OpenRouter project budget is $2; stop before it
     llm_ledger_path: str = ".llm_ledger.jsonl"  # gitignored; one JSON line per LLM call
 
+    # The agent calls our own /mcp as a client (D-3). Empty = this same process, on its own port.
+    agent_mcp_url: str = ""
+    port: int = 8000  # Render sets PORT
+    agent_max_rounds: int = 8  # tool rounds the model gets per user message
+
     # Where seed.py reads restaurants.json / dishes.json. Empty = backend/seed_data (D-14).
     data_dir: str = ""
 

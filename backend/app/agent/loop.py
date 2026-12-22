@@ -1,0 +1,373 @@
+"""The agent loop (D-4, D-24): hand-written, no framework.
+
+One call = one user message:  run_turn(state, text) -> TurnResult (with the new state).
+
+    gate decision  --"model"-->  LLM  <->  tools (up to 8 rounds)  -->  final text
+                   --other----->  code answers (place / cancel / ask again), no LLM
+
+The model never sees `place_order` or `cancel_order`. Code calls them, with the confirmation id
+that it stored itself when a preview was shown (gate.py decides when).
+"""
+
+import json
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ValidationError
+
+from app.agent import gate, render
+from app.agent.budget import BudgetExceeded
+from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
+from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
+from app.agent.mcp_client import ToolClient, ToolResult, ToolSpec
+from app.agent.prompts import build_system_prompt
+from app.agent.state import ConversationState, Limits, PendingCancel, PendingPreview
+from app.agent.tools import CART_CHANGING, CART_RESULTS, WITHHELD, tools_for_model
+from app.clock import utcnow
+from app.schemas import OrderView, PreviewResult, ProfileView
+
+EndedBy = Literal["answer", "gate", "step_limit", "budget", "llm_down"]
+REFRESH_CODES = frozenset({"CONFIRMATION_EXPIRED", "CART_CHANGED", "CONFIRMATION_INVALID"})
+CANCELLABLE = frozenset({"PLACED", "ACCEPTED"})
+
+
+class ChatModel(Protocol):
+    """What the loop needs from the LLM layer (LLMClient, or a scripted fake in tests)."""
+
+    async def chat(self, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None = None, *, model: str | None = None) -> LLMResult: ...
+
+
+class LLMCallRecord(BaseModel):
+    model: str
+    fell_back: bool
+    prompt_tokens: int
+    completion_tokens: int
+    cost_usd: float
+    latency_ms: int
+    attempts: int
+
+
+class ToolRecord(BaseModel):
+    name: str
+    args: dict[str, Any]
+    ok: bool
+    ms: int
+
+
+class TurnResult(BaseModel):
+    state: ConversationState
+    text: str
+    ended_by: EndedBy
+    llm_calls: list[LLMCallRecord]
+    tool_calls: list[ToolRecord]
+    placed_order_id: str | None = None
+    cancelled_order_id: str | None = None
+
+
+@dataclass
+class _Turn:
+    """Things that live for one user message only (not part of the saved state)."""
+
+    emit: Emit
+    llm_calls: list[LLMCallRecord] = field(default_factory=list)
+    tool_calls: list[ToolRecord] = field(default_factory=list)
+    preview_text: str | None = None  # the rendered preview + question, to append to the final text
+    cancel_text: str | None = None
+    placed_order_id: str | None = None
+    cancelled_order_id: str | None = None
+
+
+def summarise(name: str, res: ToolResult) -> str:
+    """A few words for the tool trace."""
+    d = res.data
+    if not res.ok:
+        return f"error {d.get('code', '')}"
+    if name == "search_restaurants":
+        return f"{d.get('total_matches', 0)} matches"
+    if name == "get_menu":
+        return f"{len(d.get('dishes', []))} dishes"
+    if name in CART_RESULTS:
+        return f"Rs {d.get('subtotal', 0)}, {d.get('item_count', 0)} items"
+    if name == "preview_order":
+        return f"total Rs {d.get('total')}, {d.get('eta_min')} min"
+    return str(d.get("status", "ok"))
+
+
+class Genie:
+    """One agent for one signed-in user. Holds no conversation: that is the state passed to run_turn."""
+
+    def __init__(
+        self,
+        llm: ChatModel,
+        tools: ToolClient,
+        *,
+        model: str | None = None,
+        max_rounds: int = 8,
+        now: Callable[[], datetime] = utcnow,
+    ) -> None:
+        self._llm = llm
+        self._tools = tools
+        self._model = model
+        self._max_rounds = max_rounds
+        self._now = now
+        self._specs: list[ToolSpec] | None = None
+
+    async def run_turn(self, state: ConversationState, user_text: str, emit: Emit = no_emit) -> TurnResult:
+        st = state.model_copy(deep=True)
+        st.turn += 1
+        ctx = _Turn(emit=emit)
+        await self._ensure_profile(st)
+        decision = gate.decide(st, user_text, self._now())
+        if decision.drop_pending:
+            _forget_open_questions(st)
+        try:
+            if decision.kind == "model":
+                text, ended = await self._model_turn(st, ctx, user_text)
+            else:
+                text, ended = await self._gate_turn(st, ctx, decision, user_text), "gate"
+        except BudgetExceeded as exc:
+            text, ended = self._close_failed_turn(st, ctx, str(exc)), "budget"
+        except (LLMUnavailable, LLMRequestError):
+            text, ended = self._close_failed_turn(st, ctx, render.LLM_DOWN_TEXT), "llm_down"
+        await emit(TextOut(text=text))
+        await emit(self._done(ended, ctx))
+        return TurnResult(
+            state=st, text=text, ended_by=ended, llm_calls=ctx.llm_calls, tool_calls=ctx.tool_calls,
+            placed_order_id=ctx.placed_order_id, cancelled_order_id=ctx.cancelled_order_id,
+        )  # fmt: skip
+
+    # ---- the model's turn -------------------------------------------------------------------
+
+    async def _model_turn(self, st: ConversationState, ctx: _Turn, user_text: str) -> tuple[str, EndedBy]:
+        st.messages.append({"role": "user", "content": user_text})
+        tools = tools_for_model(await self._tool_specs())
+        for _ in range(self._max_rounds):
+            system = build_system_prompt(st.profile, gate.state_note(st))
+            result = await self._llm.chat([{"role": "system", "content": system}, *st.messages], tools, model=self._model)
+            ctx.llm_calls.append(_record(result))
+            st.messages.append(dict(result.assistant_message))
+            if not result.tool_calls:
+                final = self._compose(st, ctx, result.text)
+                st.messages[-1]["content"] = final  # the history holds what the user actually saw
+                return final, "answer"
+            for call in result.tool_calls:
+                content = await self._run_model_tool(st, ctx, call.name, call.arguments, call.arguments_error)
+                st.messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
+        return self._close_failed_turn(st, ctx, render.STEP_LIMIT_TEXT), "step_limit"
+
+    async def _run_model_tool(self, st: ConversationState, ctx: _Turn, name: str, args: dict[str, Any], bad_args: str | None) -> str:
+        """Run one tool the model asked for and return the text the model will read."""
+        if bad_args is not None:
+            return ToolResult.failure("INVALID_INPUT", f"Your arguments for {name} were rejected: {bad_args}.").text
+        if name in WITHHELD:
+            return ToolResult.failure(
+                "TOOL_NOT_AVAILABLE",
+                f"You cannot call {name}. The system places and cancels orders itself after the user says a clear yes.",
+            ).text
+        if name == "request_cancel":
+            return await self._request_cancel(st, ctx, args)
+        res = await self._call(ctx, name, args)
+        return await self._after_tool(st, ctx, name, args, res)
+
+    async def _after_tool(self, st: ConversationState, ctx: _Turn, name: str, args: dict[str, Any], res: ToolResult) -> str:
+        """Code-side bookkeeping after a tool ran: limits, clearing a stale preview, storing a new one."""
+        if not res.ok:
+            return res.text
+        if name == "search_restaurants":
+            _remember_limits(st.limits, args)
+        if name in CART_CHANGING:
+            _forget_preview(st, ctx)  # any cart change voids the shown preview (D-23)
+        if name == "preview_order":
+            return await self._on_preview(st, ctx, res)
+        if name in CART_RESULTS:
+            notes = gate.limit_warnings(st.limits, int(res.data.get("subtotal", 0)), res.data.get("eta_min"))
+            if notes:
+                return json.dumps({**res.data, "limit_check": notes}, ensure_ascii=False)
+        return res.text
+
+    async def _on_preview(self, st: ConversationState, ctx: _Turn, res: ToolResult) -> str:
+        try:
+            pv = PreviewResult.model_validate(res.data)
+        except ValidationError:
+            return ToolResult.failure("TOOL_ERROR", "preview_order returned something unexpected; nothing is pending.").text
+        notes = self._show_preview(st, ctx, pv)
+        await ctx.emit(PreviewShown(preview=pv.model_dump(mode="json", exclude={"confirmation_id"}), notes=notes))
+        # The model reads the facts, not the confirmation id and not the "call place_order" hint.
+        view = pv.model_dump(mode="json", exclude={"confirmation_id", "next_step"})
+        view["next_step"] = "The system now shows this preview to the user and asks for their yes. Do not ask again and do not say it is placed."
+        if notes:
+            view["limit_check"] = notes
+        return json.dumps(view, ensure_ascii=False)
+
+    def _show_preview(self, st: ConversationState, ctx: _Turn, pv: PreviewResult) -> list[str]:
+        """Remember `pv` as the one open question and prepare the text that shows it. Returns the limit notes."""
+        notes = gate.limit_warnings(st.limits, pv.total, pv.eta_min)
+        st.pending_preview = PendingPreview(
+            confirmation_id=pv.confirmation_id, total=pv.total, eta_min=pv.eta_min,
+            needs_high_value=pv.needs_high_value_confirmation, expires_at=pv.expires_at, shown_turn=st.turn,
+        )  # fmt: skip
+        st.high_value_asked = False
+        st.pending_cancel = None  # one open question at a time
+        ctx.cancel_text = None
+        ctx.preview_text = f"{render.render_preview(pv, notes)}\n\n{render.preview_question(pv)}"
+        return notes
+
+    async def _request_cancel(self, st: ConversationState, ctx: _Turn, args: dict[str, Any]) -> str:
+        order_id = args.get("order_id")
+        if not isinstance(order_id, str) or not order_id:
+            return ToolResult.failure("INVALID_INPUT", "request_cancel needs an order_id.").text
+        res = await self._call(ctx, "track_order", {"order_id": order_id})
+        if not res.ok:
+            return res.text
+        order = OrderView.model_validate(res.data)
+        if order.status not in CANCELLABLE:
+            return ToolResult.failure(
+                "CANCEL_NOT_ALLOWED", f"Order {order_id} is {order.status}; only PLACED or ACCEPTED orders can be cancelled.",
+                {"status": order.status},
+            ).text  # fmt: skip
+        st.pending_cancel = PendingCancel(order_id=order_id, asked_turn=st.turn)
+        st.pending_preview = None  # one open question at a time
+        st.high_value_asked = False
+        ctx.preview_text = None
+        ctx.cancel_text = render.cancel_question(order)
+        note = "The system will now ask the user to confirm the cancellation. Do not say it is cancelled."
+        return ToolResult.success({"status": "awaiting_user_confirmation", "message": note}).text
+
+    # ---- turns the code answers by itself ---------------------------------------------------
+
+    async def _gate_turn(self, st: ConversationState, ctx: _Turn, decision: gate.Decision, user_text: str) -> str:
+        pending = st.pending_preview
+        cancel = st.pending_cancel
+        kind = decision.kind
+        if kind == "place" and pending is not None:
+            text = await self._place(st, ctx, pending, decision.confirm_high_value)
+        elif kind == "ask_high_value" and pending is not None:
+            st.high_value_asked = True
+            text = render.high_value_question(pending.total)
+        elif kind == "refresh_preview":
+            text = await self._refresh_preview(st, ctx, "That preview has expired, so here is a fresh one.")
+        elif kind == "decline_order":
+            _forget_open_questions(st)
+            text = render.declined_order()
+        elif kind == "cancel" and cancel is not None:
+            text = await self._cancel(st, ctx, cancel)
+        elif kind == "decline_cancel" and cancel is not None:
+            st.pending_cancel = None
+            text = render.declined_cancel(cancel.order_id)
+        elif kind == "reask_cancel" and cancel is not None:
+            text = render.reask_cancel(cancel.order_id)
+        else:  # reask_order
+            text = render.reask_order()
+        st.messages.append({"role": "user", "content": user_text})
+        st.messages.append({"role": "assistant", "content": text})
+        return text
+
+    async def _place(self, st: ConversationState, ctx: _Turn, pending: PendingPreview, confirm_high_value: bool) -> str:
+        # The id comes from the stored preview, never from the model (D-23).
+        args = {"confirmation_id": pending.confirmation_id, "confirm_high_value": confirm_high_value}
+        res = await self._call(ctx, "place_order", args)
+        if res.ok:
+            order = OrderView.model_validate(res.data)
+            _forget_open_questions(st)
+            st.limits = Limits()  # the order is done: its limits no longer apply (D-23)
+            ctx.placed_order_id = order.order_id
+            return render.render_order(order)
+        if res.data.get("code") in REFRESH_CODES:
+            return await self._refresh_preview(st, ctx, "That preview is no longer valid (the cart or the time changed), so here is a fresh one.")
+        _forget_open_questions(st)
+        return render.render_error(res.data)
+
+    async def _refresh_preview(self, st: ConversationState, ctx: _Turn, intro: str) -> str:
+        res = await self._call(ctx, "preview_order", {})
+        if not res.ok:
+            _forget_open_questions(st)
+            return render.render_error(res.data)
+        pv = PreviewResult.model_validate(res.data)
+        notes = self._show_preview(st, ctx, pv)
+        await ctx.emit(PreviewShown(preview=pv.model_dump(mode="json", exclude={"confirmation_id"}), notes=notes))
+        return f"{intro}\n\n{ctx.preview_text}"
+
+    async def _cancel(self, st: ConversationState, ctx: _Turn, cancel: PendingCancel) -> str:
+        res = await self._call(ctx, "cancel_order", {"order_id": cancel.order_id})
+        st.pending_cancel = None
+        if not res.ok:
+            return render.render_error(res.data)
+        ctx.cancelled_order_id = cancel.order_id
+        return render.render_cancelled(OrderView.model_validate(res.data))
+
+    # ---- helpers ----------------------------------------------------------------------------
+
+    def _compose(self, st: ConversationState, ctx: _Turn, model_text: str) -> str:
+        """The model's words, then (if one was opened this turn) the code-written preview or cancel question."""
+        parts = [model_text.strip()] if model_text.strip() else []
+        pv = st.pending_preview
+        if pv is not None and pv.shown_turn == st.turn and ctx.preview_text:
+            parts.append(ctx.preview_text)
+        if st.pending_cancel is not None and st.pending_cancel.asked_turn == st.turn and ctx.cancel_text:
+            parts.append(ctx.cancel_text)
+        return "\n\n".join(parts)
+
+    def _close_failed_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
+        """End a turn that stopped early: keep the history valid and still show any preview opened this turn."""
+        final = self._compose(st, ctx, text)
+        st.messages.append({"role": "assistant", "content": final})
+        return final
+
+    async def _call(self, ctx: _Turn, name: str, args: dict[str, Any]) -> ToolResult:
+        await ctx.emit(ToolStart(name=name, args=args))
+        started = time.monotonic()
+        res = await self._tools.call_tool(name, args)
+        ms = round((time.monotonic() - started) * 1000)
+        ctx.tool_calls.append(ToolRecord(name=name, args=args, ok=res.ok, ms=ms))
+        await ctx.emit(ToolEnd(name=name, ok=res.ok, ms=ms, summary=summarise(name, res)))
+        return res
+
+    async def _tool_specs(self) -> list[ToolSpec]:
+        if self._specs is None:
+            self._specs = await self._tools.list_tools()
+        return self._specs
+
+    async def _ensure_profile(self, st: ConversationState) -> None:
+        if st.profile is None:
+            res = await self._tools.call_tool("get_profile", {})
+            if res.ok:
+                st.profile = ProfileView.model_validate(res.data)
+
+    @staticmethod
+    def _done(ended: EndedBy, ctx: _Turn) -> Done:
+        calls = ctx.llm_calls
+        return Done(
+            ended_by=ended, llm_calls=len(calls), prompt_tokens=sum(c.prompt_tokens for c in calls),
+            completion_tokens=sum(c.completion_tokens for c in calls), cost_usd=sum(c.cost_usd for c in calls),
+            latency_ms=sum(c.latency_ms for c in calls),
+        )  # fmt: skip
+
+
+def _record(r: LLMResult) -> LLMCallRecord:
+    return LLMCallRecord(
+        model=r.model, fell_back=r.fell_back, prompt_tokens=r.prompt_tokens, completion_tokens=r.completion_tokens,
+        cost_usd=r.cost_usd, latency_ms=r.latency_ms, attempts=r.attempts,
+    )  # fmt: skip
+
+
+def _remember_limits(limits: Limits, args: dict[str, Any]) -> None:
+    """Keep the latest max_price / max_eta_min the model searched with (a missing one keeps the old value)."""
+    for key in ("max_price", "max_eta_min"):
+        value = args.get(key)
+        if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
+            setattr(limits, key, int(value))
+
+
+def _forget_preview(st: ConversationState, ctx: _Turn) -> None:
+    st.pending_preview = None
+    st.high_value_asked = False
+    ctx.preview_text = None
+
+
+def _forget_open_questions(st: ConversationState) -> None:
+    st.pending_preview = None
+    st.pending_cancel = None
+    st.high_value_asked = False
