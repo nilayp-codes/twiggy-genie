@@ -5,6 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
     "bcrypt>=5.1.0",
     "fastapi>=0.168.3",
+    "litellm>=1.114.2",
     "mcp>=2.4,<3",
     "psycopg[binary]>=3.3.10",
     "pydantic-settings>=2.16.4",

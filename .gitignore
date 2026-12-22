@@ -24,3 +24,6 @@ docs/AI_USAGE.md
 
 # Local dev databases
 *.db
+
+# LLM spend ledger (cost per call, running total)
+.llm_ledger.jsonl

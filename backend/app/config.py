@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -41,6 +41,18 @@ class Settings(BaseSettings):
     # Order simulator speed-up (TRD §6). 1 = real time. 10 = ten simulated minutes pass per real
     # minute, so a 20 min prep + 15 min ride (35 sim minutes) is over in 3.5 real minutes.
     sim_speed: float = Field(default=1.0, gt=0)
+
+    # LLM layer (app/agent/llm.py). Keys are SecretStr so a repr or log never shows them.
+    gemini_api_key: SecretStr = SecretStr("")
+    openrouter_api_key: SecretStr = SecretStr("")
+    llm_primary: str = "openrouter/google/gemini-3.5-flash-lite"
+    llm_fallback: str = "openrouter/anthropic/claude-haiku-5.5"
+    llm_fallback_enabled: bool = True  # evals switch it off so a fallback cannot hide a primary failure
+    llm_reasoning_effort: str = "minimal"  # "none" is refused by Flash-Lite; minimal gave 0 reasoning tokens
+    llm_timeout_s: float = 60.0
+    gemini_requests_per_min: int = 12  # free tier allows 15; keep 3 spare
+    llm_budget_stop_usd: float = 1.80  # OpenRouter project budget is $2; stop before it
+    llm_ledger_path: str = ".llm_ledger.jsonl"  # gitignored; one JSON line per LLM call
 
     # Where seed.py reads restaurants.json / dishes.json. Empty = backend/seed_data (D-14).
     data_dir: str = ""
