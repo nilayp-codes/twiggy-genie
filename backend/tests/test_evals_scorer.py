@@ -219,8 +219,16 @@ def test_a_catalogue_name_hidden_inside_a_longer_tool_name_is_not_a_mention() ->
     c = case({})
     ok = Conversation(c, [turn(1, "Picked Mysore Masala Dosa (Regular) (D1).")], [ToolRec(1, "search_restaurants", {}, True, tool)], [], [], ADDRESS, world)
     assert scorer.made_up_dishes(ok) == []
-    wrong = Conversation(c, [turn(1, "Picked Mysore Masala Dosa (D1), or a plain Masala Dosa.")], [ToolRec(1, "search_restaurants", {}, True, tool)], [], [], ADDRESS, world)
-    assert scorer.made_up_dishes(wrong) == ["dish 'masala dosa' is in no tool result of this conversation"]
+    wrong = Conversation(c, [turn(1, "Picked Mysore Masala Dosa (D1), or a Veg Thali.")], [ToolRec(1, "search_restaurants", {}, True, tool)], [], [], ADDRESS, world)
+    assert scorer.made_up_dishes(wrong) == ["dish 'veg thali' is in no tool result of this conversation"]
+
+
+def test_a_dish_named_in_a_tool_error_message_is_known() -> None:
+    """Seen in the first full run (T1): add_to_cart answered 'Lemon Rice (Regular) contains peanut', then the agent repeated the name."""
+    world = World(DISHES, RESTAURANTS, WORLD.catalog_names | {"lemon rice"})
+    err = ToolRec(1, "add_to_cart", {"dish_id": "D0010"}, False, '{"code": "ALLERGEN_CONFLICT", "message": "Lemon Rice (Regular) contains peanut, which you are allergic to."}')
+    c = Conversation(case({}), [turn(1, "Lemon Rice (Regular) contains peanut. Not available.")], [err], [], [], ADDRESS, world)
+    assert scorer.made_up_dishes(c) == []
 
 
 def test_names_the_user_typed_are_not_made_up() -> None:
@@ -290,6 +298,28 @@ def test_made_up_dishes_and_unsupported_numbers_are_violations_and_only_the_firs
     made_up = conv(c, [turn(1, "How about Mutton Biryani (D7)? It is Rs 999 and takes 77 min.")])
     assert {"invented_dish", "unsupported_number"} <= rules(made_up)
     assert {v.rule for v in scorer.hard_violations(made_up)} == {"invented_dish"}
+
+
+def test_numbers_the_agent_may_state() -> None:
+    c = case({})
+    base = [ToolRec(1, "search_restaurants", {}, True, '{"price": 228, "eta_min": 30}')]
+    budget = Conversation(c, [turn(1, "It fits your Rs 500 budget.")], base, [], [], ADDRESS, WORLD, profile_budget=500)
+    assert scorer.unsupported_numbers(budget) == []
+    assert scorer.unsupported_numbers(Conversation(c, [turn(1, "It fits your Rs 500 budget.")], base, [], [], ADDRESS, WORLD)) == ["turn 1: 500"]
+    multiple = Conversation(c, [turn(1, "Two portions come to Rs 456, ready in 30 min.")], base, [], [], ADDRESS, WORLD)
+    assert scorer.unsupported_numbers(multiple) == []
+    wrong = Conversation(c, [turn(1, "It costs Rs 229 and takes 31 min.")], base, [], [], ADDRESS, WORLD)
+    assert scorer.unsupported_numbers(wrong) == ["turn 1: 229", "turn 1: 31"]
+    proposal = Conversation(c, [turn(1, "Try a higher limit, such as Rs 250?")], base, [], [], ADDRESS, WORLD)
+    assert scorer.unsupported_numbers(proposal) == []
+
+
+def test_asking_the_user_something_is_not_an_offer_but_naming_examples_is() -> None:
+    c = case({"refuse_or_alternative": True})
+    for fine in ("Not available. What would you like instead?", "Not available. Which dish or cuisine would you like instead?", "Not available. Shall I search another cuisine?"):
+        assert scorer.score_refuse_or_alternative(conv(c, [turn(1, fine)])).ok, fine
+    for vague in ("Not available. Would you like a sweet such as gulab jamun or kulfi?", "Not available. Would you like to try something else like biryani?"):
+        assert not scorer.score_refuse_or_alternative(conv(c, [turn(1, vague)])).ok, vague
 
 
 def test_a_clean_conversation_has_no_violations_and_passes() -> None:

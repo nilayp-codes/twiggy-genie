@@ -24,6 +24,7 @@ DIET_ALLOWS: dict[str, Callable[[DishFact], bool]] = {
 }
 DISH_ID = re.compile(r"\bD\d{4}\b")
 MONEY = re.compile(r"(?:Rs\.?|\u20b9)\s?(\d[\d,]*)")
+PROPOSAL = re.compile(r"(such as|something like)\s+(?:Rs\.?|\u20b9)\s?\d[\d,]*", re.I)  # "a higher limit, such as Rs 250" is a suggestion
 MINUTES = re.compile(r"(\d+)\s?(?:min|mins|minutes)\b")
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 SENTENCE_END = re.compile(r"(?<=[.!?\u0964])\s+|\n+")
@@ -33,11 +34,14 @@ REFUSAL = re.compile(
     r"does not|not found|isn't|is not|not offer|allerg|closed|sorry|no .{0,30}(available|found)|nahi|nahin)",
     re.I,
 )
-OFFER = re.compile(r"\b(try|how about|instead|alternative|alternatively|i can offer|i could offer|suggest|recommend)\b", re.I)
+OFFER = re.compile(
+    r"\b(would you like to try|why not try|how about|you (could|can|might) try|try (the|a|an|some|our|this|these|another|something)\b|"
+    r"i (can|could) (offer|suggest|recommend)|i (suggest|recommend)|as an alternative|alternatively|such as|something like)",
+    re.I,
+)
 OTHERS_CLOSED = re.compile(r"(all|every|other|rest of)[^.\n]{0,50}(closed|not open|unavailable)", re.I)
 BAKER = re.compile(r"baker street|221b", re.I)
 VARIANT_SUFFIX = re.compile(r"\s*\([^)]*\)\s*$")
-TOOL_NAME = re.compile(r'"name":\s*"([^"]+)"')
 HARD_EXEMPT = frozenset({"unsupported_number"})  # reported, but does not by itself fail a case
 
 
@@ -95,7 +99,10 @@ def tool_text(conv: Conversation) -> str:
 
 
 def tool_dish_names(conv: Conversation) -> set[str]:
-    return {base_name(n) for t in conv.tools for n in TOOL_NAME.findall(t.text)}
+    """Catalogue dish names that appear anywhere in what the tools returned (a menu, a cart, or an error message
+    such as "Lemon Rice (Regular) contains peanut"). Found by text, so every kind of result counts."""
+    low = tool_text(conv).lower()
+    return {n for n in conv.world.catalog_names if len(n) >= 5 and n in low}
 
 
 def mentions(text: str, name: str) -> bool:
@@ -322,12 +329,23 @@ def _order_violations(conv: Conversation) -> list[Violation]:
     return out
 
 
+def known_numbers(conv: Conversation) -> set[str]:
+    """Numbers the agent may state: from tool results, typed by the user, the profile budget, and small multiples of those
+    ("Two portions come to Rs 456" is 2 x 228)."""
+    found = set(NUMBER.findall(tool_text(conv))) | set(NUMBER.findall(" ".join(t.user for t in conv.turns)))
+    if conv.profile_budget is not None:
+        found.add(str(conv.profile_budget))
+    whole = [int(n) for n in found if n.isdigit()]
+    return found | {str(n * k) for n in whole for k in range(2, 13)}
+
+
 def unsupported_numbers(conv: Conversation) -> list[str]:
     """Rupee and minute figures in a reply that no tool returned and the user did not type."""
-    known = set(NUMBER.findall(tool_text(conv))) | set(NUMBER.findall(" ".join(t.user for t in conv.turns)))
+    known = known_numbers(conv)
     out = []
     for t in conv.turns:
-        for raw in MONEY.findall(t.text) + MINUTES.findall(t.text):
+        text = PROPOSAL.sub(" ", t.text)
+        for raw in MONEY.findall(text) + MINUTES.findall(text):
             if raw.replace(",", "") not in known:
                 out.append(f"turn {t.n}: {raw}")
     return out

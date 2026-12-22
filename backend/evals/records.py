@@ -98,6 +98,7 @@ class Conversation:
     profile_address: str
     world: World
     wall_s: float = 0.0
+    profile_budget: int | None = None  # the "usual budget" the agent was told; it may repeat it
 
 
 @dataclass(frozen=True)

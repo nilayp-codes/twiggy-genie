@@ -67,4 +67,5 @@ async def run_case(case: Case, genie_llm: LLMClient, model: str, base_url: str, 
             turns.append(to_turn_rec(len(turns) + 1, text, result, user_id))
             text = next_message(case, turns)
     address = state.profile.delivery_address if state.profile else ""
-    return Conversation(case, turns, tools.records, facts.orders_of(user_id), facts.cart_of(user_id), address, world, time.monotonic() - started)
+    budget = state.profile.budget if state.profile else None
+    return Conversation(case, turns, tools.records, facts.orders_of(user_id), facts.cart_of(user_id), address, world, time.monotonic() - started, budget)

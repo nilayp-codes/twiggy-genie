@@ -18,7 +18,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from app.agent import gate, render
+from app.agent import gate, grounding, render
 from app.agent.budget import BudgetExceeded
 from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
 from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
@@ -34,10 +34,6 @@ REFRESH_CODES = frozenset({"CONFIRMATION_EXPIRED", "CART_CHANGED", "CONFIRMATION
 CANCELLABLE = frozenset({"PLACED", "ACCEPTED"})
 PREVIEW_MARKER = "[The system then showed the user the order preview and asked for their confirmation.]"
 CANCEL_MARKER = "[The system then asked the user to confirm the cancellation.]"
-GROUNDING_NOTE = (
-    "[System note, not from the user] Your reply named dish id(s) {ids} that no tool returned in this "
-    "conversation. Offer only dishes a tool returned: search again, or leave them out. Write your reply again."
-)
 
 
 class ChatModel(Protocol):
@@ -150,19 +146,19 @@ class Genie:
     async def _model_turn(self, st: ConversationState, ctx: _Turn, user_text: str) -> tuple[str, EndedBy]:
         st.messages.append({"role": "user", "content": user_text})
         tools = tools_for_model(await self._tool_specs())
-        corrected = False  # at most one "you named a dish no tool returned" correction per turn
+        corrected = False  # at most one rewrite request per turn (grounding.py)
         for _ in range(self._max_rounds):
             system = build_system_prompt(st.profile, gate.state_note(st))
             result = await self._llm.chat([{"role": "system", "content": system}, *st.messages], tools, model=self._model)
             ctx.llm_calls.append(_record(result))
             st.messages.append(dict(result.assistant_message))
             if not result.tool_calls:
-                unknown = set(render.DISH_ID.findall(result.text)) - st.seen_dish_ids
-                if unknown and not corrected:
+                problem = self._audit(st, ctx, result.text)
+                if problem and not corrected:
                     corrected = True
-                    st.messages.append({"role": "user", "content": GROUNDING_NOTE.format(ids=", ".join(sorted(unknown)))})
+                    st.messages.append({"role": "user", "content": grounding.correction_note(problem)})
                     continue
-                text = render.drop_sentences_with(result.text, unknown) if unknown else result.text
+                text = grounding.repair(result.text, problem) if problem else result.text
                 final = self._compose(st, ctx, text)
                 # The history keeps the model's own words plus a marker, not the rendered preview: a model
                 # that sees an old preview in its history copies that block into later replies.
@@ -191,7 +187,8 @@ class Genie:
         """Code-side bookkeeping after a tool ran: limits, clearing a stale preview, storing a new one."""
         if not res.ok:
             return res.text
-        st.seen_dish_ids.update(render.DISH_ID.findall(res.text))
+        st.seen_dish_ids.update(grounding.DISH_ID.findall(res.text))
+        st.seen_dish_names |= grounding.dish_names_in(res.data)
         if name in CART_RESULTS:
             st.cart_items = int(res.data.get("item_count", 0))
         if name == "search_restaurants":
@@ -336,6 +333,12 @@ class Genie:
         if cancel_asked:
             parts.append(CANCEL_MARKER if for_history else str(ctx.cancel_text))
         return "\n\n".join(parts)
+
+    def _audit(self, st: ConversationState, ctx: _Turn, text: str) -> grounding.Problem:
+        """Is the model's final text grounded in what the tools returned? (an empty reply is fine when the code adds a question)"""
+        pv = st.pending_preview
+        code_question = (pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)) or bool(ctx.cancel_text)
+        return grounding.check(text, st.seen_dish_ids, st.seen_dish_names, expect_text=not code_question)
 
     def _close_failed_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
         """End a turn that stopped early: keep the history valid and still show any preview opened this turn."""

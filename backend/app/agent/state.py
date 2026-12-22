@@ -49,3 +49,4 @@ class ConversationState(BaseModel):
     pending_cancel: PendingCancel | None = None
     cart_items: int = 0  # items in the cart as of the last cart result; an empty cart means a new request starts
     seen_dish_ids: set[str] = Field(default_factory=set)  # every dish id a tool returned in this conversation
+    seen_dish_names: set[str] = Field(default_factory=set)  # and every dish name (lower-case, no "(Large)")

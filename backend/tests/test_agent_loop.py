@@ -388,7 +388,7 @@ async def test_a_preview_made_in_the_last_round_is_still_shown_to_the_user() -> 
 
 
 async def test_a_tool_error_goes_back_to_the_model_as_json_and_it_recovers() -> None:
-    rig = Rig(call(("add_to_cart", {"dish_id": "D1"})), say("That dish has peanut, so I cannot add it. Try the Pav Bhaji?"))
+    rig = Rig(call(("add_to_cart", {"dish_id": "D1"})), say("That dish has peanut, so I cannot add it. Which other dish would you like?"))
     rig.shop.force["add_to_cart"] = ToolResult.failure("ALLERGEN_CONFLICT", "D1 contains peanut", {"allergens": ["peanut"]})
     result = await rig.say("add D1")
     seen = json.loads(rig.llm.calls[1]["messages"][-1]["content"])

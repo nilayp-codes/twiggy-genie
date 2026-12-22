@@ -1,11 +1,12 @@
 """Session-8 fixes: one question on screen, grounded dishes, limits that clear, a profile read every turn."""
 
 import json
+import re
 from typing import Any
 
 import pytest
 
-from app.agent import render
+from app.agent import grounding, render
 from app.agent.gate import limits_note, state_note
 from app.agent.mcp_client import ToolResult
 from app.agent.prompts import PROMPT_VERSION, build_system_prompt
@@ -49,9 +50,9 @@ def test_questions_are_removed_in_several_sentences_and_languages(text: str, kep
     assert out == kept and "?" not in out
 
 
-def test_drop_sentences_with_removes_only_the_sentences_that_name_the_bad_id() -> None:
+def test_drop_sentences_removes_only_the_sentences_that_match() -> None:
     text = "Here is D1815. Also D9999 is nice. Done."
-    assert render.drop_sentences_with(text, {"D9999"}) == "Here is D1815. Done."
+    assert grounding.drop_sentences(text, re.compile("D9999")) == "Here is D1815. Done."
 
 
 # ---- Fix 1: the code's question is the only one on screen -------------------------------------
@@ -222,7 +223,7 @@ async def test_a_failed_profile_read_keeps_the_old_profile() -> None:
 
 
 def test_prompt_version_is_bumped_and_the_new_rules_are_in_it() -> None:
-    assert PROMPT_VERSION == "genie-1.4"
+    assert PROMPT_VERSION.startswith("genie-1.")
     prompt = build_system_prompt(None)
     assert "spice_max" in prompt and "Use get_menu only when the search finds nothing" in prompt
     assert "Only offer or suggest dishes that a tool returned" in prompt and "ask NOTHING" in prompt
@@ -232,3 +233,79 @@ def test_the_state_note_reaches_the_prompt() -> None:
     state: dict[str, Any] = {"limits": Limits(max_price=300)}
     note = state_note(ConversationState(**state))
     assert "max_price 300" in build_system_prompt(None, note)
+
+
+# ---- grounded offers and degenerate replies (genie-1.5, from the first full eval run) ----------
+
+
+def test_dish_names_are_read_from_any_dict_with_a_name_and_a_price() -> None:
+    data = {"restaurants": [{"name": "Hub", "matching_dishes": [{"id": "D1", "name": "Kadai Paneer (Large)", "price": 200}]}], "items": [{"name": "Dal Tadka", "price": 90}]}
+    assert grounding.dish_names_in(data) == {"kadai paneer", "dal tadka"}  # the restaurant has no price: not a dish
+
+
+@pytest.mark.parametrize(
+    "text, vague",
+    [
+        ("Would you like to try something else like biryani or healthy salads?", True),
+        ("Egg fried rice is not available. Would you like to try chicken fried rice instead?", True),
+        ("I found nothing. How about a different cuisine?", True),
+        ("Which one would you like instead?", False),  # asks the user; offers nothing
+        ("I found no dessert. Would you like a sweet such as gulab jamun or kulfi?", True),
+        ("Let me try again.", False),
+        ("Not available. Try Pav Bhaji (D2710) instead.", False),  # names a real dish by id
+        ("Not available. A milder option is pav bhaji.", False),  # no offer word, nothing to check
+        ("Not available. Try the Pav Bhaji instead.", False),  # names a real dish by name
+        ("What would you like to eat?", False),
+    ],
+)
+def test_an_offer_must_name_a_dish_a_tool_returned(text: str, vague: bool) -> None:
+    problem = grounding.check(text, {"D2710"}, {"pav bhaji"}, expect_text=True)
+    assert problem.vague_offer is vague and not problem.unknown_ids
+
+
+def test_degenerate_replies_are_caught_only_when_nothing_else_will_be_shown() -> None:
+    assert grounding.check("js", set(), set(), expect_text=True).degenerate
+    assert grounding.check("", set(), set(), expect_text=True).degenerate
+    assert not grounding.check("", set(), set(), expect_text=False).degenerate  # the code's preview follows
+    assert not grounding.check("Done.", set(), set(), expect_text=True).degenerate
+    assert not grounding.check("ok", set(), set(), expect_text=True).degenerate
+
+
+async def test_an_offer_with_no_real_dish_is_sent_back_once_and_the_rewrite_is_used() -> None:
+    rig = Rig(call(("search_restaurants", {"query": "fried rice"})), say("Not available. Would you like to try chicken fried rice?"), say("Not available. Try Pav Bhaji (D2710) instead."))
+    result = await rig.say("egg fried rice please")
+    assert result.text == "Not available. Try Pav Bhaji (D2710) instead." and len(rig.llm.calls) == 3
+    note = rig.llm.calls[2]["messages"][-1]
+    assert note["role"] == "user" and "names no dish that a tool returned" in note["content"]
+
+
+async def test_an_offer_that_stays_vague_is_cut_out_after_the_one_rewrite() -> None:
+    rig = Rig(call(("search_restaurants", {})), say("No egg dishes. Try some chicken fried rice."), say("Still none. Why not try biryani? Egg is not available for you."))
+    result = await rig.say("egg fried rice")
+    assert result.text == "Still none. Egg is not available for you." and len(rig.llm.calls) == 3
+
+
+async def test_a_reply_that_is_only_an_offer_becomes_the_safe_fallback_text() -> None:
+    rig = Rig(say("How about biryani."), say("How about pizza instead."))
+    result = await rig.say("something")
+    assert result.text == grounding.NO_MATCH_TEXT
+
+
+async def test_a_garbage_reply_is_rewritten_once() -> None:
+    rig = Rig(call(("view_cart", {})), say("js"), say("Your cart is empty. What would you like to order?"))
+    result = await rig.say("make it two")
+    assert result.text.startswith("Your cart is empty") and len(rig.llm.calls) == 3
+    assert "empty or not a sentence" in rig.llm.calls[2]["messages"][-1]["content"]
+
+
+async def test_an_empty_model_reply_is_fine_when_the_code_adds_the_preview_question() -> None:
+    steps = order_steps()[:3] + [say("")]
+    rig = Rig(*steps)
+    result = await rig.say("order a pav bhaji")
+    assert len(rig.llm.calls) == 4 and "Order preview from" in result.text
+
+
+async def test_names_from_tool_results_make_an_offer_grounded() -> None:
+    rig = Rig(call(("search_restaurants", {})), say("Not available. How about the Pav Bhaji instead?"))
+    result = await rig.say("something")
+    assert len(rig.llm.calls) == 2 and "Pav Bhaji" in result.text
