@@ -78,6 +78,8 @@ async def test_order_flow_preview_then_yes_places_with_the_stored_id() -> None:
     assert len(rig.llm.calls) == 4  # the yes turn made no LLM call at all
     assert rig.shop.args_of("place_order") == [{"confirmation_id": "CONF-1-SECRET", "confirm_high_value": False}]
     assert "Order placed. Order id: ORD-1" in second.text and second.placed_order_id == "ORD-1" and second.ended_by == "gate"
+    assert SECRET not in json.dumps([e.model_dump(mode="json") for e in rig.events])  # code-called place_order too
+    assert SECRET not in json.dumps([t.model_dump() for t in second.tool_calls])
     assert rig.state.pending_preview is None and rig.state.limits == Limits()
 
 
@@ -453,3 +455,15 @@ async def test_events_and_per_turn_records() -> None:
     assert done.llm_calls == 4 and done.prompt_tokens == 400 and round(done.cost_usd, 3) == 0.004  # type: ignore[union-attr]
     assert [t.name for t in result.tool_calls] == ["search_restaurants", "add_to_cart", "preview_order"]
     assert len(result.llm_calls) == 4 and result.llm_calls[0].model == "fake/model"
+
+
+async def test_the_history_holds_a_marker_not_the_rendered_preview() -> None:
+    """A model that sees an old preview in its history copies it into later replies (seen in the real runs)."""
+    rig = Rig(*order_steps(), say("Anything else?"))
+    first = await rig.say("order a pav bhaji")
+    assert "Order preview from" in first.text  # the user sees it
+    stored = rig.state.messages[-1]["content"]
+    assert "Order preview from" not in stored and "Total: Rs" not in stored
+    assert "showed the user the order preview" in stored and "I picked the Pav Bhaji." in stored
+    await rig.say("what else is nearby?")  # the model's next call must not see the rendered block either
+    assert "Order preview from" not in json.dumps(rig.llm.calls[-1]["messages"])

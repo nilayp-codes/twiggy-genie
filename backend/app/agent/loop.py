@@ -32,6 +32,8 @@ from app.schemas import OrderView, PreviewResult, ProfileView
 EndedBy = Literal["answer", "gate", "step_limit", "budget", "llm_down"]
 REFRESH_CODES = frozenset({"CONFIRMATION_EXPIRED", "CART_CHANGED", "CONFIRMATION_INVALID"})
 CANCELLABLE = frozenset({"PLACED", "ACCEPTED"})
+PREVIEW_MARKER = "[The system then showed the user the order preview and asked for their confirmation.]"
+CANCEL_MARKER = "[The system then asked the user to confirm the cancellation.]"
 
 
 class ChatModel(Protocol):
@@ -151,7 +153,9 @@ class Genie:
             st.messages.append(dict(result.assistant_message))
             if not result.tool_calls:
                 final = self._compose(st, ctx, result.text)
-                st.messages[-1]["content"] = final  # the history holds what the user actually saw
+                # The history keeps the model's own words plus a marker, not the rendered preview: a model
+                # that sees an old preview in its history copies that block into later replies.
+                st.messages[-1]["content"] = self._compose(st, ctx, result.text, for_history=True)
                 return final, "answer"
             for call in result.tool_calls:
                 content = await self._run_model_tool(st, ctx, call.name, call.arguments, call.arguments_error)
@@ -300,28 +304,31 @@ class Genie:
 
     # ---- helpers ----------------------------------------------------------------------------
 
-    def _compose(self, st: ConversationState, ctx: _Turn, model_text: str) -> str:
-        """The model's words, then (if one was opened this turn) the code-written preview or cancel question."""
+    def _compose(self, st: ConversationState, ctx: _Turn, model_text: str, *, for_history: bool = False) -> str:
+        """The model's words, then (if one was opened this turn) the code-written preview or cancel question.
+
+        With `for_history` the code-written block is replaced by a one-line marker (see _model_turn)."""
         parts = [model_text.strip()] if model_text.strip() else []
         pv = st.pending_preview
         if pv is not None and pv.shown_turn == st.turn and ctx.preview_text:
-            parts.append(ctx.preview_text)
+            parts.append(PREVIEW_MARKER if for_history else ctx.preview_text)
         if st.pending_cancel is not None and st.pending_cancel.asked_turn == st.turn and ctx.cancel_text:
-            parts.append(ctx.cancel_text)
+            parts.append(CANCEL_MARKER if for_history else ctx.cancel_text)
         return "\n\n".join(parts)
 
     def _close_failed_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
         """End a turn that stopped early: keep the history valid and still show any preview opened this turn."""
         final = self._compose(st, ctx, text)
-        st.messages.append({"role": "assistant", "content": final})
+        st.messages.append({"role": "assistant", "content": self._compose(st, ctx, text, for_history=True)})
         return final
 
     async def _call(self, ctx: _Turn, name: str, args: dict[str, Any]) -> ToolResult:
-        await ctx.emit(ToolStart(name=name, args=args))
+        shown = {k: ("(stored by the system)" if k == "confirmation_id" else v) for k, v in args.items()}  # events may reach a browser
+        await ctx.emit(ToolStart(name=name, args=shown))
         started = time.monotonic()
         res = await self._tools.call_tool(name, args)
         ms = round((time.monotonic() - started) * 1000)
-        ctx.tool_calls.append(ToolRecord(name=name, args=args, ok=res.ok, ms=ms))
+        ctx.tool_calls.append(ToolRecord(name=name, args=shown, ok=res.ok, ms=ms))
         await ctx.emit(ToolEnd(name=name, ok=res.ok, ms=ms, summary=summarise(name, res)))
         return res
 

@@ -70,7 +70,8 @@ async def chat(args: argparse.Namespace, settings: Settings) -> None:
     token = await get_eval_token(args.base_url, args.diet, args.allergens, args.city, args.budget)
     llm = LLMClient(settings)
     print(f"Genie CLI  prompt={PROMPT_VERSION}  model={args.model or settings.llm_primary}  fallback={'on' if settings.llm_fallback_enabled else 'OFF'}")
-    scripted: list[str] = args.say or []
+    batch = bool(args.say)  # --say given: run those turns and exit instead of prompting
+    scripted: list[str] = list(args.say or [])
     if scripted:
         est = estimate_usd(args.model or settings.llm_primary, len(scripted))
         print(f"Estimate for this run: about ${est:.3f} (rough). Spent so far: ${llm.ledger.total():.4f} of the $1.80 stop limit.")
@@ -79,7 +80,12 @@ async def chat(args: argparse.Namespace, settings: Settings) -> None:
         genie = Genie(llm, tools, model=args.model, max_rounds=settings.agent_max_rounds)
         printer = TurnPrinter()
         while True:
-            text = scripted.pop(0) if scripted else (None if args.say else await _ask())
+            if scripted:
+                text: str | None = scripted.pop(0)
+            elif batch:
+                break
+            else:
+                text = await _ask()
             if text is None:
                 break
             print(f"\nyou> {text}")
@@ -88,8 +94,6 @@ async def chat(args: argparse.Namespace, settings: Settings) -> None:
             print(f"\ngenie> {result.text}\n")
             for line in format_turn_stats(result, llm.ledger.total()):
                 print(line)
-            if args.say and not scripted:
-                break
 
 
 async def _ask() -> str | None:
