@@ -34,6 +34,10 @@ REFRESH_CODES = frozenset({"CONFIRMATION_EXPIRED", "CART_CHANGED", "CONFIRMATION
 CANCELLABLE = frozenset({"PLACED", "ACCEPTED"})
 PREVIEW_MARKER = "[The system then showed the user the order preview and asked for their confirmation.]"
 CANCEL_MARKER = "[The system then asked the user to confirm the cancellation.]"
+GROUNDING_NOTE = (
+    "[System note, not from the user] Your reply named dish id(s) {ids} that no tool returned in this "
+    "conversation. Offer only dishes a tool returned: search again, or leave them out. Write your reply again."
+)
 
 
 class ChatModel(Protocol):
@@ -121,7 +125,7 @@ class Genie:
         st = state.model_copy(deep=True)
         st.turn += 1
         ctx = _Turn(emit=emit)
-        await self._ensure_profile(st)
+        await self._refresh_profile(st)
         decision = gate.decide(st, user_text, self._now())
         if decision.drop_pending:
             _forget_open_questions(st)
@@ -146,16 +150,23 @@ class Genie:
     async def _model_turn(self, st: ConversationState, ctx: _Turn, user_text: str) -> tuple[str, EndedBy]:
         st.messages.append({"role": "user", "content": user_text})
         tools = tools_for_model(await self._tool_specs())
+        corrected = False  # at most one "you named a dish no tool returned" correction per turn
         for _ in range(self._max_rounds):
             system = build_system_prompt(st.profile, gate.state_note(st))
             result = await self._llm.chat([{"role": "system", "content": system}, *st.messages], tools, model=self._model)
             ctx.llm_calls.append(_record(result))
             st.messages.append(dict(result.assistant_message))
             if not result.tool_calls:
-                final = self._compose(st, ctx, result.text)
+                unknown = set(render.DISH_ID.findall(result.text)) - st.seen_dish_ids
+                if unknown and not corrected:
+                    corrected = True
+                    st.messages.append({"role": "user", "content": GROUNDING_NOTE.format(ids=", ".join(sorted(unknown)))})
+                    continue
+                text = render.drop_sentences_with(result.text, unknown) if unknown else result.text
+                final = self._compose(st, ctx, text)
                 # The history keeps the model's own words plus a marker, not the rendered preview: a model
                 # that sees an old preview in its history copies that block into later replies.
-                st.messages[-1]["content"] = self._compose(st, ctx, result.text, for_history=True)
+                st.messages[-1]["content"] = self._compose(st, ctx, text, for_history=True)
                 return final, "answer"
             for call in result.tool_calls:
                 content = await self._run_model_tool(st, ctx, call.name, call.arguments, call.arguments_error)
@@ -180,8 +191,11 @@ class Genie:
         """Code-side bookkeeping after a tool ran: limits, clearing a stale preview, storing a new one."""
         if not res.ok:
             return res.text
+        st.seen_dish_ids.update(render.DISH_ID.findall(res.text))
+        if name in CART_RESULTS:
+            st.cart_items = int(res.data.get("item_count", 0))
         if name == "search_restaurants":
-            _remember_limits(st.limits, args)
+            _remember_limits(st, args)
         if name in CART_CHANGING:
             _forget_preview(st, ctx)  # any cart change voids the shown preview (D-23)
         if name == "preview_order":
@@ -255,6 +269,7 @@ class Genie:
             text = await self._refresh_preview(st, ctx, "That preview has expired, so here is a fresh one.")
         elif kind == "decline_order":
             _forget_open_questions(st)
+            st.limits = Limits()  # a declined order ends that request: its limits no longer apply
             text = render.declined_order()
         elif kind == "cancel" and cancel is not None:
             text = await self._cancel(st, ctx, cancel)
@@ -277,6 +292,7 @@ class Genie:
             order = OrderView.model_validate(res.data)
             _forget_open_questions(st)
             st.limits = Limits()  # the order is done: its limits no longer apply (D-23)
+            st.cart_items = 0
             ctx.placed_order_id = order.order_id
             return render.render_order(order)
         if res.data.get("code") in REFRESH_CODES:
@@ -308,12 +324,17 @@ class Genie:
         """The model's words, then (if one was opened this turn) the code-written preview or cancel question.
 
         With `for_history` the code-written block is replaced by a one-line marker (see _model_turn)."""
-        parts = [model_text.strip()] if model_text.strip() else []
         pv = st.pending_preview
-        if pv is not None and pv.shown_turn == st.turn and ctx.preview_text:
-            parts.append(PREVIEW_MARKER if for_history else ctx.preview_text)
-        if st.pending_cancel is not None and st.pending_cancel.asked_turn == st.turn and ctx.cancel_text:
-            parts.append(CANCEL_MARKER if for_history else ctx.cancel_text)
+        preview_asked = pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)
+        cancel_asked = st.pending_cancel is not None and st.pending_cancel.asked_turn == st.turn and bool(ctx.cancel_text)
+        if preview_asked or cancel_asked:
+            # The code's question must be the only one on screen, or a "yes" could answer the model's (D-25).
+            model_text = render.strip_questions(model_text)
+        parts = [model_text.strip()] if model_text.strip() else []
+        if preview_asked:
+            parts.append(PREVIEW_MARKER if for_history else str(ctx.preview_text))
+        if cancel_asked:
+            parts.append(CANCEL_MARKER if for_history else str(ctx.cancel_text))
         return "\n\n".join(parts)
 
     def _close_failed_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
@@ -337,11 +358,19 @@ class Genie:
             self._specs = await self._tools.list_tools()
         return self._specs
 
-    async def _ensure_profile(self, st: ConversationState) -> None:
-        if st.profile is None:
-            res = await self._tools.call_tool("get_profile", {})
-            if res.ok:
-                st.profile = ProfileView.model_validate(res.data)
+    async def _refresh_profile(self, st: ConversationState) -> None:
+        """Read the profile at the start of EVERY turn: the user can edit diet or allergens mid-chat (D-25).
+
+        A failed read keeps the old profile. If diet, allergens or city changed, a preview that is still
+        waiting for a yes was made for the old profile, so it is forgotten and the cart gets previewed again."""
+        res = await self._tools.call_tool("get_profile", {})
+        if not res.ok:
+            return
+        new = ProfileView.model_validate(res.data)
+        old = st.profile
+        if old is not None and (old.diet, sorted(old.allergens), old.city) != (new.diet, sorted(new.allergens), new.city):
+            _forget_open_questions(st)
+        st.profile = new
 
     @staticmethod
     def _done(ended: EndedBy, ctx: _Turn) -> Done:
@@ -360,12 +389,17 @@ def _record(r: LLMResult) -> LLMCallRecord:
     )  # fmt: skip
 
 
-def _remember_limits(limits: Limits, args: dict[str, Any]) -> None:
-    """Keep the latest max_price / max_eta_min the model searched with (a missing one keeps the old value)."""
+def _remember_limits(st: ConversationState, args: dict[str, Any]) -> None:
+    """Keep the max_price / max_eta_min of the latest search.
+
+    With an empty cart a search starts a NEW request, so limits from an earlier one are dropped first.
+    With items in the cart it is an edit ("swap it", "show me dosa too"): a missing limit keeps its old value."""
+    if st.cart_items == 0:
+        st.limits = Limits()
     for key in ("max_price", "max_eta_min"):
         value = args.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
-            setattr(limits, key, int(value))
+            setattr(st.limits, key, int(value))
 
 
 def _forget_preview(st: ConversationState, ctx: _Turn) -> None:

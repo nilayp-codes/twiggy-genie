@@ -95,6 +95,7 @@ class FakeShop:
         self.order_status = "PLACED"
         self.orders: list[str] = []
         self.expired_ids: set[str] = set()
+        self.profile: dict[str, Any] = {"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "delivery_address": "Eval address, Bengaluru", "budget": 500}
 
     def names(self) -> list[str]:
         return [n for n, _ in self.calls]
@@ -129,7 +130,7 @@ class FakeShop:
         }  # fmt: skip
 
     def _get_profile(self, a: dict[str, Any]) -> ToolResult:
-        return ToolResult.success({"diet": "veg", "allergens": ["peanut"], "city": "Bengaluru", "delivery_address": "Eval address, Bengaluru", "budget": 500})
+        return ToolResult.success(dict(self.profile))
 
     def _search_restaurants(self, a: dict[str, Any]) -> ToolResult:
         dish = {"id": "D2710", "name": "Pav Bhaji (Special)", "price": self.price, "spice_level": 3, "veg_type": "veg", "jain_friendly": False, "allergens": [], "prep_minutes": 18, "rating": 4.5}

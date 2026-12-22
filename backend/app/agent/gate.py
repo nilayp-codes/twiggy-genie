@@ -137,17 +137,31 @@ def limit_warnings(limits: Limits, total: int, eta_min: int | None) -> list[str]
     return notes
 
 
+def limits_note(limits: Limits) -> str | None:
+    """The limits the user has set, so the model keeps passing them to every search (swaps included)."""
+    parts = []
+    if limits.max_price is not None:
+        parts.append(f"max_price {limits.max_price} (the whole cart)")
+    if limits.max_eta_min is not None:
+        parts.append(f"max_eta_min {limits.max_eta_min}")
+    if not parts:
+        return None
+    return "Limits the user set earlier in this conversation: " + ", ".join(parts) + ". Keep passing them to every search unless the user changes them."
+
+
 def state_note(state: ConversationState) -> str | None:
-    """A line for the system prompt when a question to the user is still open."""
+    """Lines for the system prompt: the active limits, and a warning when a question to the user is still open."""
+    notes = [limits_note(state.limits)]
     if state.pending_cancel is not None:
-        return (
+        notes.append(
             f"The user was asked to confirm cancelling order {state.pending_cancel.order_id}. Their last "
             "message was not a clear yes, so nothing was cancelled. Never say it was."
         )
-    if state.pending_preview is not None:
-        return (
+    elif state.pending_preview is not None:
+        notes.append(
             "A preview was shown to the user and still awaits their explicit yes. Nothing has been placed. "
             "If their message changes the cart, change it and call preview_order again. Never say an order "
             "was placed."
         )
-    return None
+    joined = "\n".join(n for n in notes if n)
+    return joined or None

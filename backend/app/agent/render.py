@@ -5,6 +5,7 @@ exactly what the server returned (the model can mis-state a number; this code co
 Amounts use "Rs", not the rupee sign, so a Windows terminal never chokes on it.
 """
 
+import re
 from typing import Any
 
 from app.schemas import CartItemView, OrderView, PreviewResult
@@ -82,3 +83,52 @@ STEP_LIMIT_TEXT = (
     "Tell me what to do next, or ask again in a simpler way."
 )
 LLM_DOWN_TEXT = "I could not reach my language model just now. Please try again in a moment. Nothing was ordered."
+
+
+# ---- cleaning the model's own text ------------------------------------------------------------
+
+_SENTENCE_END = re.compile(r"(?<=[.!?\u0964\uff1f])\s+")  # also the Hindi danda and the full-width ?
+# A question that forgot its question mark ("Would you like ...", "kya aap ..."), English and Hinglish.
+_QUESTION_OPENER = re.compile(
+    r"^\W*(would you|do you|did you|are you|is that|should i|shall i|can i|could i|want me to|kya\b|\u0915\u094d\u092f\u093e)", re.I
+)
+DISH_ID = re.compile(r"\bD\d{4}\b")
+
+
+def is_question(sentence: str) -> bool:
+    return "?" in sentence or "\uff1f" in sentence or bool(_QUESTION_OPENER.match(sentence))
+
+
+def strip_questions(text: str) -> str:
+    """The model's text up to (not including) its first question.
+
+    Used when the code is about to ask its own question (the preview or the cancel question). Two
+    questions on screen make a "yes" ambiguous: the model once asked "keep it anyway, or swap for X?"
+    and the code then asked "Shall I place this order?". Everything after the first question is
+    dropped too, because it usually explains that question ("That one is spice level 3").
+    """
+    out: list[str] = []
+    for line in text.splitlines():
+        kept: list[str] = []
+        found = False
+        for sentence in _SENTENCE_END.split(line.strip()):
+            if is_question(sentence):
+                found = True
+                break
+            kept.append(sentence)
+        if kept and any(k.strip() for k in kept):
+            out.append(" ".join(kept))
+        elif not found:
+            out.append("")  # keep blank lines between paragraphs
+        if found:
+            break
+    return "\n".join(out).strip()
+
+
+def drop_sentences_with(text: str, bad: set[str]) -> str:
+    """Remove every sentence that mentions one of the `bad` strings (ids the model made up)."""
+    lines = []
+    for line in text.splitlines():
+        kept = [s for s in _SENTENCE_END.split(line) if not any(b in s for b in bad)]
+        lines.append(" ".join(kept))
+    return "\n".join(lines).strip()

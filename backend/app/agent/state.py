@@ -47,3 +47,5 @@ class ConversationState(BaseModel):
     pending_preview: PendingPreview | None = None
     high_value_asked: bool = False  # the "are you sure about this amount?" question was asked
     pending_cancel: PendingCancel | None = None
+    cart_items: int = 0  # items in the cart as of the last cart result; an empty cart means a new request starts
+    seen_dish_ids: set[str] = Field(default_factory=set)  # every dish id a tool returned in this conversation
