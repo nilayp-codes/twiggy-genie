@@ -52,3 +52,16 @@ class SpendLedger:
         }
         with self.path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(line) + "\n")
+
+
+# Rough dollars per user turn, measured in the D-22 spike (about 3 LLM calls of ~4k tokens each).
+_PER_TURN_USD = {"gemini-3.5-flash-lite": 0.0017, "claude-haiku-5.5": 0.0008}
+_DEFAULT_PER_TURN_USD = 0.002
+
+
+def estimate_usd(model: str, turns: int) -> float:
+    """A rough cost for `turns` user turns, to print before any batch run. Direct Gemini is free tier."""
+    if model.startswith("gemini/"):
+        return 0.0
+    per_turn = next((v for k, v in _PER_TURN_USD.items() if k in model), _DEFAULT_PER_TURN_USD)
+    return per_turn * turns
