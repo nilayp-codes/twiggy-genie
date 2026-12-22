@@ -82,3 +82,9 @@ def _real_time_simulator(monkeypatch: pytest.MonkeyPatch) -> None:
     from app.config import get_settings
 
     monkeypatch.setattr(get_settings(), "sim_speed", 1.0)
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    """Run async tests on asyncio only (trio is not installed)."""
+    return "asyncio"
