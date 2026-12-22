@@ -157,6 +157,12 @@ Data facts that changed the plan: the dataset has 13 distinct request texts, not
 Scorer bugs found by reading failures (each now has a test): a catalogue dish name hidden inside a longer one ("Masala Dosa" inside "Mysore Masala Dosa") counted as a made-up dish; a dish named in a tool ERROR message ("Lemon Rice (Regular) contains peanut") was not "known"; "What would you like instead?" counted as an offer; the profile's "Rs 500 budget" and "2 x Rs 228 = Rs 456" counted as unsupported numbers.
 Alternatives: score from the transcript with an LLM judge (rejected: a judge can be fooled and costs money; the database cannot be argued with); reuse `scripts/agent_runs.py` (kept for the 8 hand-picked conversations).
 
+## D-27 · search_restaurants says what it hid · 2026-12-22
+Decision: `SearchResult` gets `hidden_count` and `hidden_reasons` (same wording as `get_menu`, built by `_summarise_hidden`). They count dishes that match the whole search (words, cuisine, price, spice, time) and are hidden only by the user's diet or allergens. Both fields have defaults, so the old shape is unchanged (additive). The tool description and the prompt (`genie-1.6`, then `genie-1.7`) tell the model how to read them: empty list and `hidden_count` > 0 means "exists, not for you"; `hidden_count` 0 means the city has none.
+Alternatives: a text hint inside the result (the model would copy it); a new tool (changes the contract); doing nothing (the model said "no Chinese restaurants in Pune" when five exist, see EVAL_LOG).
+Why: an empty list must not look the same for "none exists" and "all hidden". Counting only matching dishes keeps the number honest for a city that really has none (Hyderabad has no Chinese: 0).
+Found while testing: my prompt example sentence ("Chinese dishes exist here, but ...") was copied by the model in Hyderabad, where it is false. An example sentence in a prompt gets reused; genie-1.7 has placeholders only.
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
