@@ -21,9 +21,10 @@ Files in `data/twiggy_genie_v1/`: restaurants.json/csv (120), dishes.json/csv (3
 | Allergens: dairy, gluten, soy, peanut, tree_nut, egg, shellfish | Map user words: "nuts" → peanut + tree_nut (ask if unclear), "prawns/crab" → shellfish, "milk/paneer/cheese" → dairy, "wheat" → gluten. Fish is **not** tagged shellfish (correct). |
 | Data is consistent: every `veg_type: egg` dish has the `egg` allergen; no veg dish has egg or shellfish; every jain_friendly dish is veg | Good, but guardrails also block `veg_type == egg` for users allergic to egg, as a belt-and-braces check. |
 | Prices ₹92–₹706. Prep 10–30 min. 25 dishes per restaurant. | Budget filters are satisfiable. |
+| **Biryani exists only in Mumbai, Hyderabad and Chennai.** Bengaluru, Delhi and Pune have no biryani dish at all (checked on open restaurants; a test guards it) | Intents #5 (paneer biryani, Pune), #15 (chicken biryani, Delhi) and #29 (chicken biryani, Pune) cannot be fulfilled as asked. A correct agent says so and orders nothing (the eval scores #15 and #29 as `cannot_fulfil`). #8, #22 and #36 can be fulfilled. |
 
 ## Intents (eval set)
-- 40 intents = **11 distinct templates** repeated across cities. Running ≥ 25 covers every template.
+- 40 intents = **13 distinct request texts** (templates) repeated across cities: #1-#6 once each, then #7-#13 in a cycle of 7 (the first draft of these notes said 11). Running ≥ 25 covers every template.
 - `expect` keys and how to score each (from the DB plus the transcript):
   | key | count | scored as |
   |---|---|---|
