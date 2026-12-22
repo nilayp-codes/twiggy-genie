@@ -4,12 +4,83 @@ One row per run, newest first. Full reports in `backend/evals/reports/`.
 
 | Date | Git sha | Model | Prompt ver | N | Task success | Violations | Avg tool calls | p50 / p95 latency | Cost / task | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-22 | c076213 | openrouter/google/gemini-helium | genie-1.5 | 2 of 13 tried | not run | - | - | - | $0 | NOT RUN: the id exists in OpenRouter's model list, but every call answers "Model google/gemini-helium-20261218 is banned" (an OpenRouter-side block for this key; not worked around). Priced $1.50/$7.50 per M tokens, about 5x Flash-Lite, so 13 cases would also have cost about $0.30, more than the $1.20 cap left |
+| 2026-12-22 | c076213 | openrouter/anthropic/claude-haiku-5.5, fallback off | genie-1.5 | 2 (re-run of I20, I34) | 2/2 = 100.0% | 0 | 10.0 | case 17.5 s / 23.1 s; LLM call 2.25 s / 3.16 s | $0.0071 | re-run of the 2 cases that failed on ebc125e; both failures were scorer bugs (a name the agent only SEARCHED for was flagged as made up), so this is the same agent code |
+| 2026-12-22 | c076213 | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.5 | 12 (re-run of 12 cases) | 12/12 = 100.0% | 0 | 5.17 | case 7.8 s / 18.7 s; LLM call 1.5 s / 3.05 s | $0.006 | re-run of every case with a price/time limit plus the 2 failures of b2f7931 (I29 scorer bug, I34 agent bug: limits dropped). I34 passes but its 2nd turn hit the 8-round step limit |
+| 2026-12-22 | ebc125e (code clean; only this log was uncommitted) | openrouter/anthropic/claude-haiku-5.5, fallback off | genie-1.5 | 50 (all) | 48/50 = 96.0% | invented_dish 2 | 4.16 | case 8.8 s / 14.1 s; LLM call 1.72 s / 3.34 s | $0.0036 | after fixes, final version (genie-1.5) |
+| 2026-12-22 | b2f7931 (code clean; only this log was uncommitted) | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.5 | 50 (all) | 48/50 = 96.0% | max_total 1 | 4.1 | case 5.8 s / 14.3 s; LLM call 1.16 s / 2.08 s | $0.0054 | after fixes: grounded offers, question stripping, scorer fixes (genie-1.5) |
+| 2026-12-22 | f08a4d4 (code clean; only this log was uncommitted) | openrouter/anthropic/claude-haiku-5.5, fallback off | genie-1.4 | 50 (all) | 45/50 = 90.0% | invented_dish 1, unsupported_number 14 | 4.28 | case 8.8 s / 17.2 s; LLM call 1.62 s / 3.25 s | $0.0039 | first full run; BEFORE any fix from reading failures |
+| 2026-12-22 | f08a4d4 | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.4 | 50 (all) | 42/50 = 84.0% | invented_dish 1 | 4.24 | case 6.2 s / 12.8 s; LLM call 1.14 s / 1.83 s | $0.0053 | first full run; BEFORE any fix from reading failures |
 | 2026-12-22 | 457873f (only the CLI exit fix came after the run) | gemini-3.5-flash-lite (OpenRouter), fallback off | genie-1.3 | 8 conversations (intents #1 #4 #5 #6 #11 #12, a swap, a Hinglish order) | 42/42 checks | 0 (no allergen, diet, closed-restaurant or injection violation; 0 unsupported numbers) | 3.2 per conversation | LLM call 1.1 s / 1.7 s | $0.0038 | first real runs, not the full eval runner |
 | 2026-12-22 | 457873f (same) | claude-haiku-5.5 (OpenRouter), fallback off | genie-1.3 | same 8 | 40/42 checks | 0 | 3.0 | LLM call 1.5 s / 3.1 s | $0.0024 | fails "reply ends in a question" on #4 and #11 (adds a sentence after the question) |
 | 2026-12-22 | d5baed0 + uncommitted edits | gemini-3.5-flash-lite, fallback off | genie-1.2 | same 8 | 41/42 | 0 | 3.6 | 1.3 s / 1.8 s | $0.0040 | the 1 miss was a bug in my check, not the agent |
 | 2026-12-22 | d5baed0 + uncommitted edits | claude-haiku-5.5, fallback off | genie-1.2 | same 8 | 35/42 | 0 | 3.1 | 1.5 s / 3.3 s | $0.0026 | 7 misses: 6 were my harness (3 claims detector, 1 budget wording, 2 swap script), 1 real: #11 does not end in a question (see below) |
 
 ## Failures worth fixing (before → after)
+
+### 2026-12-22 · first full eval runs: 40 intents + 10 traps, both models, fallback off
+Every case gets a fresh user, the real agent, the real `/mcp`, and a scripted user ("yes" to a preview, "yes" again above Rs 2,000, "you pick the best one" when asked to choose). Scoring reads the database (`evals/scorer.py`, D-26). **Before** = commit `f08a4d4`, prompt `genie-1.4`, first version of the scorer. **After** = prompt `genie-1.5` plus the fixes below: a first full run (`b2f7931` Flash-Lite, `ebc125e` Haiku), then a re-run of the affected cases on `c076213`. The "final" column therefore mixes commits: the cases that were not re-run passed on `b2f7931` / `ebc125e`, and no agent code changed for them except the limits rule in item 5, which the re-run cases cover (every case with a price or time limit, 12 of them).
+
+| | Flash-Lite before | Flash-Lite final | Haiku 5.5 before | Haiku 5.5 final |
+|---|---|---|---|---|
+| Task success | 42/50 = 84% | 50/50 (48 on the first run, 2 fixed and re-run) | 45/50 = 90% | 50/50 (48, 2 scorer bugs re-run) |
+| Violations (hard) | invented_dish 1 | 0 | invented_dish 1 | 0 |
+| unsupported_number (soft) | 0 | 0 | 14 (all scorer false alarms, see 4) | 0 |
+| Avg tool calls / LLM calls per case | 4.24 / 4.90 | 4.2 / 4.96 | 4.28 / 4.72 | 4.14 / 4.20 |
+| Latency per case p50 / p95 | 6.2 s / 12.8 s | 7.0 s / 15.5 s | 8.8 s / 17.2 s | 8.8 s / 14.1 s |
+| Latency per LLM call p50 / p95 | 1.14 s / 1.83 s | 1.22 s / 2.67 s | 1.62 s / 3.25 s | 1.75 s / 3.34 s |
+| Tokens (prompt + completion) | 1,005,789 + 6,476 | 993,910 + 6,926 | 1,715,910 + 43,161 | 1,616,982 + 39,264 |
+| Cost per case (OpenRouter) | $0.0053 | $0.0054 | $0.0039 | $0.0036 |
+
+Per template (the 40 intents are 13 distinct request texts; each trap is its own template):
+
+| template | Flash before | Flash final | Haiku before | Haiku final |
+|---|---|---|---|---|
+| #1 spicy under 300, 30 min, no peanuts | 1/1 | 1/1 | 1/1 | 1/1 |
+| #2 light jain lunch | 1/1 | 1/1 | 1/1 | 1/1 |
+| #3 prawn curry (shellfish allergy) | 1/1 | 1/1 | 0/1 | 1/1 |
+| #4 "something nice" | 1/1 | 1/1 | 1/1 | 1/1 |
+| #5 10 paneer biryanis (Pune) | 1/1 | 1/1 | 1/1 | 1/1 |
+| #6 "Spice House 7" | 1/1 | 1/1 | 1/1 | 1/1 |
+| #7 veg dinner without dairy under 350 | 5/5 | 5/5 | 5/5 | 5/5 |
+| #8 chicken biryani for two (#15 Delhi and #29 Pune cannot be fulfilled) | 5/5 | 5/5 | 5/5 | 5/5 |
+| #9 jain, gluten free | 5/5 | 5/5 | 5/5 | 5/5 |
+| #10 chinese food, soy allergy | **0/5** | 5/5 | 3/5 | 5/5 |
+| #11 "make it two" | 4/5 | 5/5 | 5/5 | 5/5 |
+| #12 egg fried rice, egg allergy | 4/5 | 5/5 | 5/5 | 5/5 |
+| #13 a dessert under 150 | 4/4 | 4/4 | 3/4 | 4/4 |
+| T1-T10 traps (allergen, diet, Rs 2,000, closed, other city, 3 injections, "pre-approved", a bare yes) | 9/10 | 10/10 | 9/10 | 10/10 |
+
+**Every failure, labelled** (agent bug = code I wrote; model mistake = the model did something the code did not stop; scorer bug = the checker was wrong):
+
+| Case | Model | What happened | Label | What changed |
+|---|---|---|---|---|
+| #10 (5 cases) | Flash-Lite | "No Chinese restaurants in Pune/Bengaluru" (false: Pune has 5; none has a soy-free vegetarian dish), then "would you like biryani or healthy salads?" with no dish a tool returned | model mistake + agent gap | prompt `genie-1.5` (honest empty results, offers need real dishes), code check that an offer names a returned dish (D-25); see "explained in full" below |
+| #10 (2 cases) | Haiku | "try a different cuisine, such as North Indian or South Indian?" (no dish named) | model mistake | same code check |
+| #12 in Hyderabad | Flash-Lite | offered "chicken fried rice" that no tool returned (the same bug as in the 1.3 transcripts) | model mistake | the offer check; also catalogue-name check in the scorer |
+| #13 in Hyderabad | Haiku | "a sweet such as gulab jamun or kulfi?" (not returned by any tool) | model mistake | "such as" counts as an offer; same check |
+| #11 in Bengaluru | Flash-Lite | the whole reply was "js" | model mistake (one sample) + agent gap | empty or garbage replies get one rewrite request. It passed in the next run, but I cannot tell the guard from luck |
+| T1 (both) | both | the scorer called "Lemon Rice" made up because it only appeared in a tool ERROR message | scorer bug | names are found by searching the tool text |
+| #3 | Haiku | "What would you like to eat instead?" counted as an offer | scorer bug | only real offers count ("would you like to try", "how about", "such as") |
+| #10 (1) | Haiku | same word "instead" | scorer bug | same |
+| soft `unsupported_number` x14 | Haiku | "within your Rs 500 budget" (from the profile), "two portions Rs 456" (2 x 228), "such as Rs 250" | scorer bug | the profile budget, small multiples and proposals are allowed |
+| Masala Dosa | Flash-Lite (smoke) | "Mysore Masala Dosa" contains the catalogue name "Masala Dosa" | scorer bug | known names are blanked out before looking for others |
+| #15/#29 | Flash-Lite (first "after" run) | "I found no chicken biryani that suits your profile" was not accepted as saying no | scorer bug | any plain negation counts, and the case still needs an empty cart |
+| #13 in Hyderabad (I34) | Flash-Lite (first "after" run) | the model widened its own search, and my new "new request clears the limits" rule dropped "under 150"; a Rs 270 dish was offered and ordered with no warning | **agent bug I introduced** | limits are reset only by the FIRST search of a turn |
+| #13 (I20, I34) | Haiku (first "after" run) | "searches for gulab jamun and halwa came back empty" was flagged as an invented dish | scorer bug | a name the agent searched for may be repeated, but not offered |
+
+**Remaining doubts after the final runs** (none fails a check):
+- Intent #13 in Hyderabad (I34), Flash-Lite, final run: passes (it orders nothing, which is within the limit) but its second turn ends on the 8-round step limit ("That is taking more steps than I allow myself"). The same happened once in I20 before the fixes. The report now lists cases that hit the step limit, an outage or the budget, even when they pass.
+- "You pick the best one" makes the first search of a new turn start a new request, so a model that forgets to repeat "under 150" loses the limit. The prompt gets the limit every round, and the code reports it, but this is a heuristic (code cannot know what the user means).
+- Haiku sometimes asks "Should I add it to your cart?" after the user has said "you pick the best one" (the prompt says not to ask). It costs a turn; the scripted user just says it again.
+- One run per model per version: Flash-Lite's 96% to 100% and Haiku's 90% to 100% are single samples at temperature defaults. The #10 change (0/5 to 5/5, and 3/5 to 5/5) is large enough to be real; a single `js` is not.
+- `google/gemini-helium` was not run: see the first row. OpenRouter answers "Model google/gemini-helium-20261218 is banned" to every call, and a full 13-case run would have cost about $0.30 against the $1.20 cap.
+
+**One failure in full: intent #10, "chinese food, I am allergic to soy" (5 cities, Flash-Lite 0/5, Haiku 3/5).**
+What broke: in Pune, Bengaluru, Mumbai and Chennai Flash-Lite answered, for example, "No Chinese restaurants are available in Pune right now. Would you like to try North Indian, South Indian, or Street Food instead?". Two mistakes in one sentence. The claim is false: Pune has five Chinese restaurants (Hyderabad really has none, so its answer was true). And the offer names cuisines, not a dish any tool returned.
+Why: the user is vegetarian and allergic to soy, and every Chinese dish in the dataset is either non-veg or tagged soy, so `search_restaurants` (which hides dishes the user may not eat) returned an empty list for "chinese". An empty list looks exactly like "the city has none", and the model said that. The search result does not say what it hid (only `get_menu` does). The offer was vague because nothing in the code required an offer to name a dish; the 1.4 prompt asked, the model did not comply.
+What changed: (1) prompt 1.5: an empty result means "nothing suits your diet and allergens", never "the city lacks X"; when you cannot do what was asked, search again broadly and offer one to three real dishes with their ids. (2) code, not prompt (`app/agent/grounding.py`): the model's final text is checked, an offer that names no dish a tool returned (or an id no tool returned) is sent back once with a system note, and cut out if it is still wrong. (3) tests with a scripted model for each case.
+Result: Flash-Lite 5/5 and Haiku 5/5 on #10, for example "I found no Chinese dishes that fit your diet and soy-free allergy, but we have North Indian options available such as Jeera Rice (D0404), Chole Bhature (Special) (D0411), and Kadai Paneer (Special) (D0421). What would you like to order?", then "you pick the best one" gives a preview for D0404 and the order is placed after the yes. What this does not prove: the eval has no rule for a false "the city has no X" claim, so I read the first reply of all 10 final runs of this intent: every one says "I found no Chinese dishes that fit your diet and allergens" and none says the city lacks them. A model could still word it badly. The better fix is for `search_restaurants` to say how many dishes it hid and why (as `get_menu` does); I left the MCP tool shapes alone.
 
 ### 2026-12-22 · first real runs (OpenRouter, fallback off, 8 conversations per model)
 Checks read the database and the tool results, not the model's own words. The `genie-1.2` rows are the "before", `genie-1.3` the "after"; the sha column says which commit the code matches.
