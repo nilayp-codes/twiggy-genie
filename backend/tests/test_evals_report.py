@@ -32,6 +32,16 @@ def test_summary_counts_success_violations_cost_and_errors() -> None:
     assert s["prompt_tokens"] == 300 and s["llm_p50_s"] == 1.0 and s["llm_p95_s"] == 2.0
 
 
+def test_cases_that_hit_the_step_limit_are_listed_even_when_they_pass() -> None:
+    stuck = result("I34", True)
+    stuck.ended_by = ["answer", "step_limit"]
+    fine = result("I1", True)
+    fine.ended_by = ["answer", "gate"]
+    assert report.summarise([stuck, fine])["stopped_early"] == ["I34"]
+    meta = {"model": "m/x", "prompt_version": "genie-1.5", "git_sha": "abc", "date": "2026-12-22", "set": "all"}
+    assert "['I34']" in report.render_markdown(meta, [stuck, fine])
+
+
 def test_summary_of_nothing_does_not_divide_by_zero() -> None:
     assert report.summarise([])["success_pct"] == 0.0
 

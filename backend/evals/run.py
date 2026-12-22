@@ -41,7 +41,8 @@ def git_sha() -> str:
     def git(*a: str) -> str:
         return subprocess.run(["git", *a], cwd=BACKEND, capture_output=True, text=True, check=False).stdout.strip()
 
-    dirty = git("status", "--porcelain", "--untracked-files=no")
+    # The run itself appends a row to docs/EVAL_LOG.md, so that file does not count as an uncommitted code change.
+    dirty = git("status", "--porcelain", "--untracked-files=no", "--", ":(top)", ":(exclude,top)docs/EVAL_LOG.md")
     return git("rev-parse", "--short", "HEAD") + (" + uncommitted edits" if dirty else "")
 
 

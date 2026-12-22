@@ -27,6 +27,7 @@ class CaseResult:
     cost_usd: float = 0.0
     wall_s: float = 0.0
     call_ms: list[int] = field(default_factory=list)
+    ended_by: list[str] = field(default_factory=list)  # how each turn ended: answer, gate, step_limit, llm_down, budget
     record: dict[str, Any] = field(default_factory=dict)  # the whole conversation, so the scorer can be re-run for free
 
 
@@ -68,7 +69,7 @@ def score_conversation(conv: Conversation) -> CaseResult:
         passed=scorer.case_passed(scores, viols), scores=[asdict(s) for s in scores], violations=[asdict(v) for v in viols],
         transcript=transcript(conv), turns=len(t), tool_calls=sum(len(x.tool_names) for x in t), llm_calls=sum(x.llm_calls for x in t),
         prompt_tokens=sum(x.prompt_tokens for x in t), completion_tokens=sum(x.completion_tokens for x in t),
-        cost_usd=sum(x.cost_usd for x in t), wall_s=conv.wall_s, call_ms=[m for x in t for m in x.call_ms], record=conv_record(conv),
+        cost_usd=sum(x.cost_usd for x in t), wall_s=conv.wall_s, call_ms=[m for x in t for m in x.call_ms], ended_by=[x.ended_by for x in t], record=conv_record(conv),
     )  # fmt: skip
 
 
@@ -92,7 +93,9 @@ def summarise(results: list[CaseResult]) -> dict[str, Any]:
             rules[v["rule"]] = rules.get(v["rule"], 0) + 1
     ran = [r for r in results if r.error is None]
     calls = [m for r in ran for m in r.call_ms]
+    stuck = sorted({r.case_id for r in ran if any(e not in ("answer", "gate") for e in r.ended_by)})
     return {
+        "stopped_early": stuck,  # cases with a turn that hit the step limit, an LLM outage or the budget stop
         "cases": n, "passed": sum(r.passed for r in results), "errors": n - len(ran),
         "success_pct": round(100 * sum(r.passed for r in results) / n, 1) if n else 0.0,
         "violations_by_rule": dict(sorted(rules.items())),
@@ -129,6 +132,7 @@ def render_markdown(meta: dict[str, Any], results: list[CaseResult]) -> str:
         "| metric | value |", "|---|---|",
         f"| task success | **{s['passed']}/{s['cases']} = {s['success_pct']}%** (errors: {s['errors']}) |",
         f"| violations by rule | {s['violations_by_rule'] or 'none'} |",
+        f"| cases with a turn that ended on the step limit / LLM outage / budget | {s['stopped_early'] or 'none'} |",
         f"| avg tool calls / LLM calls per case | {s['avg_tool_calls']} / {s['avg_llm_calls']} |",
         f"| latency per case p50 / p95 | {s['case_p50_s']} s / {s['case_p95_s']} s |",
         f"| latency per LLM call p50 / p95 | {s['llm_p50_s']} s / {s['llm_p95_s']} s |",
