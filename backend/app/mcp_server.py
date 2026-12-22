@@ -5,6 +5,7 @@ import logging
 from typing import Any
 from urllib.parse import urlparse
 
+import anyio.to_thread
 from mcp.server import MCPServer
 from mcp.server.auth.provider import AccessToken, TokenVerifier
 from mcp.server.auth.settings import AuthSettings
@@ -31,10 +32,17 @@ class JWTVerifier(TokenVerifier):
         user_id = decode_token(token)
         if user_id is None:
             return None
-        with SessionLocal() as db:
-            if db.get(User, user_id) is None:  # token for a deleted user is not valid
-                return None
+        # The agent runs in this same process and shares this event loop. A database call made
+        # directly here would freeze every other request while it waits, so it runs on a worker
+        # thread (the same way the SDK runs our sync tools).
+        if not await anyio.to_thread.run_sync(user_exists, user_id):  # a deleted user's token is not valid
+            return None
         return AccessToken(token=token, client_id=user_id, scopes=[], subject=user_id)
+
+
+def user_exists(user_id: str) -> bool:
+    with SessionLocal() as db:
+        return db.get(User, user_id) is not None
 
 
 def error_payload(exc: ToolError) -> dict[str, Any]:
