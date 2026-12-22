@@ -311,3 +311,21 @@ def test_retry_delay_parsing() -> None:
     assert retry_delay_s(Exception('"retryDelay": "7s"')) == 8.0
     assert retry_delay_s(Exception("no hint")) == 21.0  # default 20 + 1
     assert retry_delay_s(Exception("retry in 600s")) == 30.0  # capped
+
+
+def test_thought_signature_survives_into_the_history_message() -> None:
+    """Real LiteLLM classes (no network). Gemini 3 answers 400 if a tool call comes back without its
+    signature, so the assistant turn we store must keep provider_specific_fields (seen working in a real run, D-22)."""
+    from litellm.types.utils import ChatCompletionMessageToolCall, Function, Message
+
+    from app.agent.llm import _history_message
+
+    call = ChatCompletionMessageToolCall(
+        id="call_1",
+        type="function",
+        function=Function(name="search_restaurants", arguments="{}"),
+        provider_specific_fields={"thought_signature": "sig-abc"},
+    )
+    kept = _history_message(Message(role="assistant", content=None, tool_calls=[call]))
+    assert kept["role"] == "assistant"
+    assert kept["tool_calls"][0]["provider_specific_fields"] == {"thought_signature": "sig-abc"}
