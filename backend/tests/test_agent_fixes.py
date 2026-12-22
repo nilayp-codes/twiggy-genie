@@ -152,6 +152,15 @@ async def test_a_new_request_with_an_empty_cart_does_not_inherit_old_limits() ->
     assert rig.state.limits == Limits()
 
 
+async def test_a_second_search_in_the_same_turn_keeps_the_limits_the_first_one_set() -> None:
+    """Seen in the first full eval run: the model widened its search for an alternative, the limit vanished, and an
+    over-limit dish was ordered without a warning."""
+    rig = Rig(call(("search_restaurants", {"query": "dessert", "max_price": 150})), call(("search_restaurants", {"query": "sweet"})), call(("search_restaurants", {})), say("Nothing under 150."))
+    await rig.say("a dessert under 150")
+    assert rig.state.limits == Limits(max_price=150)
+    assert "max_price 150" in rig.llm.calls[-1]["messages"][0]["content"]  # the model is still reminded of it
+
+
 async def test_an_edit_with_items_in_the_cart_keeps_the_limits_it_did_not_mention() -> None:
     rig = Rig(*order_steps(), call(("search_restaurants", {"spice_max": 2})), say("Milder ones exist."))
     await rig.say("order a pav bhaji under 250 in 35 minutes")

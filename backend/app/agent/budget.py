@@ -55,7 +55,7 @@ class SpendLedger:
 
 
 # Rough dollars per user turn, measured in the D-22 spike (about 3 LLM calls of ~4k tokens each).
-_PER_TURN_USD = {"gemini-3.5-flash-lite": 0.0017, "claude-haiku-5.5": 0.0008}
+_PER_TURN_USD = {"gemini-3.5-flash-lite": 0.0017, "claude-haiku-5.5": 0.0008, "gemini-helium": 0.0085}  # helium: 5x Flash-Lite input price
 _DEFAULT_PER_TURN_USD = 0.002
 
 

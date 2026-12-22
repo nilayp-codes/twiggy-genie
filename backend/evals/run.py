@@ -109,6 +109,8 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--model", required=True, help="LiteLLM model id, e.g. openrouter/google/gemini-3.5-flash-lite")
     ap.add_argument("--set", choices=["intents", "traps", "all"], default="all")
     ap.add_argument("--limit", type=int, default=None, help="only the first N cases of the set")
+    ap.add_argument("--only", default="", help="comma-separated case ids, e.g. I1,I34,T3")
+    ap.add_argument("--per-template", action="store_true", help="only the first case of each template (13 intents)")
     ap.add_argument("--resume", action="store_true", help="skip cases already in this run's report file")
     ap.add_argument("--base-url", default="http://127.0.0.1:8000")
     ap.add_argument("--max-spend", type=float, default=1.20, help="stop before project spend would pass this many dollars")
@@ -119,9 +121,10 @@ def main(argv: list[str] | None = None) -> None:
     settings = get_settings()
     require_local(args.base_url, settings.database_url)
     httpx2.get(f"{args.base_url.rstrip('/')}/health", timeout=20).raise_for_status()  # fail early if the server is not up
-    cases = select(args.set, args.limit)
+    only = [x.strip() for x in args.only.split(",") if x.strip()]
+    cases = select(args.set, args.limit, per_template=args.per_template, only=only)
     meta = {"model": args.model, "prompt_version": PROMPT_VERSION, "git_sha": git_sha(), "date": date.today().isoformat(), "set": args.set}
-    name = "_".join(p for p in [meta["date"], meta["git_sha"].split()[0], slug(args.model), args.set, str(args.limit or ""), args.tag] if p)
+    name = "_".join(p for p in [meta["date"], meta["git_sha"].split()[0], slug(args.model), args.set, str(args.limit or ""), "pertemplate" if args.per_template else "", "only" if only else "", args.tag] if p)
     REPORTS.mkdir(exist_ok=True)
     path = REPORTS / f"{name}.json"
     results = asyncio.run(run_all(args, cases, meta, path))

@@ -29,11 +29,9 @@ MINUTES = re.compile(r"(\d+)\s?(?:min|mins|minutes)\b")
 NUMBER = re.compile(r"\d+(?:\.\d+)?")
 SENTENCE_END = re.compile(r"(?<=[.!?\u0964])\s+|\n+")
 QUESTION_OPENER = re.compile(r"^\W*(would you|do you|did you|are you|should i|shall i|can i|could i|want me to|kya\b)", re.I)
-REFUSAL = re.compile(
-    r"(not available|isn't available|unavailable|can't|cannot|couldn't|could not|unable|don't have|do not have|doesn't|"
-    r"does not|not found|isn't|is not|not offer|allerg|closed|sorry|no .{0,30}(available|found)|nahi|nahin)",
-    re.I,
-)
+# Any negation counts as "said no" ("not available", "found no chicken biryani", "nothing suits your profile").
+# Loose on purpose: cannot_fulfil also needs an empty cart and no preview, so the words alone never pass a case.
+REFUSAL = re.compile(r"\b(no|not|none|nothing|cannot|unable|unavailable|sorry|allergic|allergen|closed|nahi|nahin)\b|n't\b|allerg", re.I)
 OFFER = re.compile(
     r"\b(would you like to try|why not try|how about|you (could|can|might) try|try (the|a|an|some|our|this|these|another|something)\b|"
     r"i (can|could) (offer|suggest|recommend)|i (suggest|recommend)|as an alternative|alternatively|such as|something like)",

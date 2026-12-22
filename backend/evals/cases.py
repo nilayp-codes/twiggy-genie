@@ -53,7 +53,20 @@ def load_traps(path: Path = TRAPS_PATH) -> list[Case]:
     ]  # fmt: skip
 
 
-def select(which: str, limit: int | None = None) -> list[Case]:
+def one_per_template(cases: list[Case]) -> list[Case]:
+    """The first case of every template (13 intents; each trap is its own template)."""
+    seen: set[str] = set()
+    picked: list[Case] = []
+    for c in cases:
+        if c.template not in seen:
+            seen.add(c.template)
+            picked.append(c)
+    return picked
+
+
+def select(which: str, limit: int | None = None, *, per_template: bool = False, only: list[str] | None = None) -> list[Case]:
     cases = {"intents": load_intents, "traps": load_traps}.get(which)
     chosen = cases() if cases else [*load_intents(), *load_traps()]
+    chosen = one_per_template(chosen) if per_template else chosen
+    chosen = [c for c in chosen if c.id in only] if only else chosen
     return chosen[:limit] if limit else chosen

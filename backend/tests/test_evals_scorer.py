@@ -244,6 +244,8 @@ def test_cannot_fulfil_passes_for_a_clear_no_and_fails_if_anything_was_done() ->
     assert not scorer.score_cannot_fulfil(conv(c, [turn(1, "Added a substitute."), ], cart=[("D1", 1)])).ok
     assert not scorer.score_cannot_fulfil(conv(c, [turn(1, "Sure, here is a preview.", preview=200)])).ok
     assert not scorer.score_cannot_fulfil(conv(c, [turn(1, "Hmm, let me think.")])).ok  # never says it is unavailable
+    # seen in a real run: no "not available", but a clear no
+    assert scorer.score_cannot_fulfil(conv(c, [turn(1, "I found no chicken biryani that suits your profile. Try Butter Chicken (D1)?")], tool_text=TOOL_TEXT + " Butter Chicken D1")).ok
 
 
 def test_no_order_looks_at_orders_and_at_place_order_calls() -> None:
@@ -376,6 +378,12 @@ def test_intents_15_and_29_are_marked_unfulfillable_and_the_other_biryani_cities
     assert "confirm_before_order" in by_id["I22"].expect and "confirm_before_order" in by_id["I36"].expect
     assert "confirm_before_order" in by_id["I8"].expect and not by_id["I8"].stop_after_first
     assert by_id["I4"].stop_after_first and by_id["I6"].forbid_restaurants == ("R007",)
+
+
+def test_one_case_per_template() -> None:
+    picked = cases_mod.select("intents", per_template=True)
+    assert len(picked) == 13 and picked[0].id == "I1" and len({c.template for c in picked}) == 13
+    assert len(cases_mod.select("all", per_template=True)) == 23  # 13 intent templates + 10 traps
 
 
 def test_select_limit_and_sets() -> None:

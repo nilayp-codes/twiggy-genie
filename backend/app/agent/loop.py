@@ -76,6 +76,7 @@ class _Turn:
     emit: Emit
     llm_calls: list[LLMCallRecord] = field(default_factory=list)
     tool_calls: list[ToolRecord] = field(default_factory=list)
+    searched: bool = False  # a search_restaurants call already ran in this turn (see _remember_limits)
     preview_text: str | None = None  # the rendered preview + question, to append to the final text
     cancel_text: str | None = None
     placed_order_id: str | None = None
@@ -192,7 +193,7 @@ class Genie:
         if name in CART_RESULTS:
             st.cart_items = int(res.data.get("item_count", 0))
         if name == "search_restaurants":
-            _remember_limits(st, args)
+            _remember_limits(st, ctx, args)
         if name in CART_CHANGING:
             _forget_preview(st, ctx)  # any cart change voids the shown preview (D-23)
         if name == "preview_order":
@@ -392,13 +393,16 @@ def _record(r: LLMResult) -> LLMCallRecord:
     )  # fmt: skip
 
 
-def _remember_limits(st: ConversationState, args: dict[str, Any]) -> None:
+def _remember_limits(st: ConversationState, ctx: _Turn, args: dict[str, Any]) -> None:
     """Keep the max_price / max_eta_min of the latest search.
 
-    With an empty cart a search starts a NEW request, so limits from an earlier one are dropped first.
-    With items in the cart it is an edit ("swap it", "show me dosa too"): a missing limit keeps its old value."""
-    if st.cart_items == 0:
+    The FIRST search of a turn, with an empty cart, starts a new request: limits from an earlier one are dropped.
+    Later searches in the same turn (the model widening its search to find an alternative) and any search with
+    items in the cart (an edit: "swap it", "show me dosa too") keep a limit they do not mention. Without this a
+    model that relaxes its own search would silently drop the user's limit (seen in the first full eval run)."""
+    if st.cart_items == 0 and not ctx.searched:
         st.limits = Limits()
+    ctx.searched = True
     for key in ("max_price", "max_eta_min"):
         value = args.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
