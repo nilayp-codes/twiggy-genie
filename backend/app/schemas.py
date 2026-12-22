@@ -122,6 +122,10 @@ class SearchHit(RestaurantCard):
 class SearchResult(BaseModel):
     total_matches: int  # before `limit`
     restaurants: list[SearchHit]
+    # Dishes that fit the search (query, price, spice, ...) but were left out because of the
+    # user's diet or allergens. Without this, "nothing suits you" looks like "the city has none".
+    hidden_count: int = 0
+    hidden_reasons: list[str] = []  # e.g. "5 hidden: contain soy"
 
 
 class OtherCityMatch(BaseModel):

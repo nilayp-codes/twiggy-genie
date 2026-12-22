@@ -238,6 +238,13 @@ def test_prompt_version_is_bumped_and_the_new_rules_are_in_it() -> None:
     assert "Only offer or suggest dishes that a tool returned" in prompt and "ask NOTHING" in prompt
 
 
+def test_prompt_1_6_tells_the_model_to_read_hidden_count() -> None:
+    assert PROMPT_VERSION >= "genie-1.6"
+    prompt = build_system_prompt(None)
+    assert "hidden_count" in prompt and "hidden_reasons" in prompt
+    assert "unless hidden_count is 0" in prompt
+
+
 def test_the_state_note_reaches_the_prompt() -> None:
     state: dict[str, Any] = {"limits": Limits(max_price=300)}
     note = state_note(ConversationState(**state))

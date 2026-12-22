@@ -65,6 +65,15 @@ def test_annotations_mark_read_only_and_destructive_tools(client: TestClient) ->
     assert tools["add_to_cart"]["destructiveHint"] is False
 
 
+def test_search_description_and_result_carry_the_hidden_fields(client: TestClient) -> None:
+    token = make_token(client, city="Pune", diet="veg", allergens=["soy"], budget=5000)
+    text = {t["name"]: t["description"] for t in list_tools(client, token)}["search_restaurants"]
+    assert "hidden_count" in text and "hidden_reasons" in text
+    result = ok(client, token, "search_restaurants", query="chinese")
+    assert result["restaurants"] == [] and result["total_matches"] == 0  # old fields are unchanged
+    assert result["hidden_count"] > 0 and result["hidden_reasons"]
+
+
 def test_place_order_description_tells_outsiders_the_rules(client: TestClient) -> None:
     text = {t["name"]: t["description"] for t in list_tools(client, make_token(client))}["place_order"]
     for phrase in ("preview_order", "explicit", "confirmation_id", "2,000", "confirm_high_value"):

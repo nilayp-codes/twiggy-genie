@@ -288,3 +288,51 @@ def test_exact_name_ignores_case_and_spacing_and_stays_in_city(seeded_db: Sessio
 def test_a_matching_number_alone_never_matches(seeded_db: Session) -> None:
     lookup = find_restaurants_by_name(seeded_db, make_user("Bengaluru"), "Zzz Palace 7")
     assert lookup.exact == [] and lookup.similar == [] and lookup.other_city_matches == []
+
+
+# ------------------------------------------------------------ search says what it hid
+
+
+def test_empty_search_reports_the_dishes_hidden_by_diet_and_allergen(seeded_db: Session) -> None:
+    # Pune has Chinese restaurants, but for a vegetarian with a soy allergy every Chinese dish is hidden.
+    user = make_user("Pune", "veg", ["soy"])
+    result = search_restaurants(seeded_db, user, query="chinese", limit=50)
+    assert result.restaurants == []
+    assert result.hidden_count > 0
+    assert result.hidden_reasons  # says why, e.g. "12 hidden: contain soy"
+    assert all("hidden:" in reason for reason in result.hidden_reasons)
+    assert sum(int(r.split(" ")[0]) for r in result.hidden_reasons) == result.hidden_count
+
+
+def test_a_city_without_the_cuisine_hides_nothing(seeded_db: Session) -> None:
+    # Hyderabad really has no Chinese restaurant: nothing matched, so nothing was hidden.
+    assert not seeded_db.scalars(
+        select(Restaurant.id).where(Restaurant.city == "Hyderabad", Restaurant.cuisine.ilike("%chinese%"))
+    ).first()
+    for diet, allergens in (("veg", ["soy"]), ("nonveg", [])):
+        result = search_restaurants(seeded_db, make_user("Hyderabad", diet, allergens), query="chinese", limit=50)
+        assert result.restaurants == []
+        assert result.hidden_count == 0 and result.hidden_reasons == []
+
+
+def test_hidden_count_counts_only_dishes_that_matched_the_search(seeded_db: Session) -> None:
+    user = make_user("Pune", "veg", ["soy"])
+    narrow = search_restaurants(seeded_db, user, query="chinese", limit=50)
+    wide = search_restaurants(seeded_db, user, limit=50)  # no words: every dish matches
+    assert 0 < narrow.hidden_count < wide.hidden_count
+    # A price limit no dish meets means nothing "matched", so nothing is reported as hidden.
+    none = search_restaurants(seeded_db, user, query="chinese", max_price=1, limit=50)
+    assert none.hidden_count == 0
+
+
+def test_hidden_count_matches_the_dishes_that_never_appear(seeded_db: Session) -> None:
+    user = make_user("Bengaluru", "veg", ["peanut"])
+    result = search_restaurants(seeded_db, user, limit=50, include_closed=True)
+    total = seeded_db.scalars(select(Dish).join(Restaurant).where(Restaurant.city == "Bengaluru")).all()
+    blocked = [d for d in total if not dish_allowed(user, d).ok]
+    assert result.hidden_count == len(blocked)
+
+
+def test_a_user_with_no_restrictions_has_nothing_hidden(seeded_db: Session) -> None:
+    result = search_restaurants(seeded_db, make_user("Mumbai"), query="biryani", limit=50)
+    assert result.hidden_count == 0 and result.hidden_reasons == []

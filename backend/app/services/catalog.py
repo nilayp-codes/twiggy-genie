@@ -160,15 +160,21 @@ def search_restaurants(
     ]
     dishes = _dishes_by_restaurant(db, [r.id for r in candidates])
     hits: list[SearchHit] = []
+    hidden: list[Dish] = []
     for r in candidates:
         km = _distance_km(user, r)
-        matches = [
-            d for d in dishes[r.id] if dish_allowed(user, d).ok and filters.accepts(d, r, km)
-        ]
+        fitting = [d for d in dishes[r.id] if filters.accepts(d, r, km)]  # matches the search
+        matches = [d for d in fitting if dish_allowed(user, d).ok]
+        hidden += [d for d in fitting if not dish_allowed(user, d).ok]  # matched, but not for this user
         if matches:  # a restaurant with nothing the user may eat is not a result
             hits.append(_hit(r, matches, km))
     hits.sort(key=lambda h: (-h.rating, h.eta_min or 0, h.id))
-    return SearchResult(total_matches=len(hits), restaurants=hits[: max(1, min(limit, MAX_LIMIT))])
+    return SearchResult(
+        total_matches=len(hits),
+        restaurants=hits[: max(1, min(limit, MAX_LIMIT))],
+        hidden_count=len(hidden),
+        hidden_reasons=_summarise_hidden(user, hidden),
+    )
 
 
 # ---------------------------------------------------------------- name lookup
