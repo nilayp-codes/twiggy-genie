@@ -2,6 +2,7 @@
 
 Pure word lists, no model. None of these can place an order: they only pick the language of the
 code's own text, hold back the cart tools, or drop the model's words next to a preview.
+A message with no language of its own keeps the conversation's (state.lang).
 """
 
 import re
@@ -16,16 +17,33 @@ _HINGLISH = frozenset(
     dikhaiye dikhado kya hai hain kar karo kardo wala wali wale vala vali aur theek thik accha acha bhai
     mera meri mere kuch koi sasta sasti saste mangao mangwao bhejo bhej saare sare sab ka ke ki mein abhi
     kitna kitne kitni kaunsa konsa batao bataiye paas zyada jyada kam lekin magar isko usko yeh woh pehla
-    pehle doosra dusra teesra tisra ruko mat bas chalega milega hoga rakho hatao liye wahi""".split()
+    pehle doosra dusra teesra tisra ruko mat bas chalega milega hoga rakho hatao liye wahi badal badlo
+    dena dedo lunga lungi loonga lenge nikalo chahta chahti""".split()
 )
+# Words people type the same way in every language: a message made only of these (or of digits) does
+# not change the language of the conversation.
+_ANY_LANGUAGE = frozenset(
+    """yes y yeah yep yup no nope ok okay k sure confirm confirmed cancel order option number please pls
+    one two three four five first second third st nd rd th""".split()
+)
+_LANGUAGE_NAMES: dict[str, str] = {"hinglish": "Hinglish (Hindi in Latin letters)", "hi": "Hindi in Devanagari"}
 
 
-def detect_language(text: str) -> Lang:
-    """Devanagari is Hindi; a clearly Hindi word in Latin letters is Hinglish; when unsure, English."""
+def detect_language(text: str) -> Lang | None:
+    """Devanagari is Hindi; a clearly Hindi word in Latin letters is Hinglish; other words are English.
+    None for a message with no language of its own ("yes", "ok", "2", "option 3")."""
     if _DEVANAGARI.search(text):
         return "hi"
     words = re.findall(r"[a-z]+", text.lower())
-    return "hinglish" if any(w in _HINGLISH for w in words) else "en"
+    if any(w in _HINGLISH for w in words):
+        return "hinglish"
+    return "en" if any(w not in _ANY_LANGUAGE for w in words) else None
+
+
+def language_note(lang: Lang) -> str | None:
+    """For the system prompt, when the latest message has no language of its own."""
+    name = _LANGUAGE_NAMES.get(lang)
+    return f"The latest message has no language of its own. This conversation is in {name}: reply in it." if name else None
 
 
 # Asking to see or to be told something.
@@ -34,23 +52,29 @@ _SHOW = re.compile(
     r"do you have|is there|what(?:'s| is| are| do you have))\b|\bhai\s*\?|\bmilega\s*\?|दिखाओ|दिखाइए|विकल्प|क्या है",
     re.I,
 )
-# Asking for something to be done. Any of these and the message is not "only show".
+# Taking or changing something. Any of these and the message is not "only show".
 _ACT = re.compile(
-    r"\b(order|add|cart|mangao|mangwao|manga do|mangwa do|bhej|bhejo|le lo|lelo|de do|kar do|kardo|karo|"
-    r"book|buy|checkout|preview|bill|confirm|yes|haan)\b|ऑर्डर|मंगा|कर दो|भेज",
+    r"\b(order|add|cart|mangao|mangwao|manga do|mangwa do|bhej|bhejo|le lo|lelo|de do|dedo|dena|kar do|kardo|karo|"
+    r"book|buy|checkout|preview|bill|confirm|yes|haan|take|lunga|lungi|loonga|lenge|daal do|dal do|rakh do|"
+    r"swap|change|replace|remove|delete|instead|make (?:it|that|them)|"
+    r"hatao|hata do|hatado|nikal do|nikaal do|badlo|badal|ki jagah|ke badle)\b|"
+    r"ऑर्डर|मंगा|कर दो|भेज|हटा|बदल|ले लो|दे दो",
+    re.I,
+)
+# "want" and "give me" ask for a thing, except when the thing is information ("I want to see the options").
+_WANT = re.compile(
+    r"\b(want|give me|would like|i'd like)\b"
+    r"(?!(?:\s+(?:to|the|some|more|all|a|an|your))*(?:\s+\w+)?\s+(?:see|know|check|options?|list|details?|info|menu)\b)",
     re.I,
 )
 
-
-def is_show_only(text: str) -> bool:
-    """"Biryani options dikhao" asks to see dishes: nothing may be added to the cart or previewed."""
-    return bool(_SHOW.search(text)) and not _ACT.search(text)
-
-
-# "3rd wala", "the second one", "number 2", "ye wala": the user chose, so there is no reason to invent.
+# "3rd wala", "the second one", "number 2", "ye wala": the user chose. "pehle options dikhao" (first
+# show me) and "koi doosra dikhao" (show another) are not choices.
 _CHOICE = re.compile(
     r"\b\d{1,2}\s?(st|nd|rd|th)\b|\b\d{1,2}\s?(wala|wali|wale|vala|vali)\b|\b(number|option|no\.)\s?\d{1,2}\b|"
-    r"\b(first|second|third|pehla|pehli|pehle|pahla|doosra|doosri|dusra|dusri|teesra|teesri|tisra)\b|"
+    r"\b(the|that) (first|second|third)\b(?!\s*\d)|\b(first|second|third) (one|option|dish|wala|wali|wale|vala|vali)\b|"
+    r"(?<!koi )(?<!kuch )(?<!aur )\b(pehla|pehli|pahla|doosra|doosri|dusra|dusri|teesra|teesri|tisra)\b|"
+    r"\bpehle (wala|wali|wale|vala|vali|option)\b|"
     r"\b(this|that) one\b|\b(ye|yeh|wo|woh|vo) (wala|wali|vala|vali)\b|पहला|पहली|दूसरा|दूसरी|तीसरा|तीसरी",
     re.I,
 )
@@ -58,6 +82,13 @@ _CHOICE = re.compile(
 
 def is_choice(text: str) -> bool:
     return bool(_CHOICE.search(text))
+
+
+def is_show_only(text: str) -> bool:
+    """"Biryani options dikhao" asks to see dishes: nothing may be added to the cart or previewed.
+    A choice ("I'll take option 2") or a change ("swap the second option") is never only that."""
+    acts = _ACT.search(text) or _WANT.search(text) or is_choice(text)
+    return bool(_SHOW.search(text)) and not acts
 
 
 _ALLERGENS = re.compile(r"allerg|\bcontains?\b|peanut|\bnuts?\b|dairy|gluten|\bsoy\b|shellfish|एलर्जी", re.I)

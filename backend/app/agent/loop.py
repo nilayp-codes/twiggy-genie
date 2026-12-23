@@ -95,6 +95,7 @@ class _Turn:
     cancelled_order_id: str | None = None
     # Read from the user's message by code (reading.py).
     lang: reading.Lang = "en"
+    language_note: str | None = None
     show_only: bool = False
     choice: bool = False
     allergens_asked: bool = False
@@ -102,9 +103,11 @@ class _Turn:
     budget_on_card: bool = False
 
 
-def _read_message(emit: Emit, text: str) -> _Turn:
+def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
+    """`kept`: the conversation's language, used when this message has none of its own."""
+    own = reading.detect_language(text)
     return _Turn(
-        emit=emit, lang=reading.detect_language(text), show_only=reading.is_show_only(text),
+        emit=emit, lang=own or kept, language_note=None if own else reading.language_note(kept), show_only=reading.is_show_only(text),
         choice=reading.is_choice(text), allergens_asked=reading.asks_allergens(text),
     )  # fmt: skip
 
@@ -147,7 +150,8 @@ class Genie:
     async def run_turn(self, state: ConversationState, user_text: str, emit: Emit = no_emit) -> TurnResult:
         st = state.model_copy(deep=True)
         st.turn += 1
-        ctx = _read_message(emit, user_text)
+        ctx = _read_message(emit, user_text, st.lang)
+        st.lang = ctx.lang
         await self._refresh_profile(st)
         decision = gate.decide(st, user_text, self._now())
         if decision.drop_pending:
@@ -181,7 +185,8 @@ class Genie:
             tools = [t for t in tools if t["function"]["name"] not in SHOW_BLOCKED]
         corrected = False  # at most one rewrite request per turn (grounding.py)
         for _ in range(self._max_rounds):
-            system = build_system_prompt(st.profile, gate.state_note(st))
+            note = "\n".join(n for n in (gate.state_note(st), ctx.language_note) if n)
+            system = build_system_prompt(st.profile, note or None)
             sent = history.recent(st.messages, history.MAX_HISTORY_CHARS)
             result = await self._llm.chat([{"role": "system", "content": system}, *sent], tools, model=self._model)
             ctx.llm_calls.append(_record(result))

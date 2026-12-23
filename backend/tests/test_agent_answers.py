@@ -260,14 +260,22 @@ async def test_an_error_from_the_server_shows_a_name_not_an_id() -> None:
         ("kar do", "hinglish"),
         ("मुझे बिरयानी चाहिए", "hi"),
         ("हाँ", "hi"),
-        ("yes", "en"),
         ("hi, do you have biryani?", "en"),
         ("order 10 paneer biryanis for the office", "en"),
-        ("ok", "en"),
-        ("2", "en"),
+        ("make it two", "en"),
+        ("cancel my order", "en"),
+        ("yes", None),
+        ("Yes please", None),
+        ("no", None),
+        ("ok", None),
+        ("confirm", None),
+        ("cancel", None),
+        ("2", None),
+        ("option 3", None),
+        ("2nd", None),
     ],
 )
-def test_the_language_of_a_message(text: str, lang: str) -> None:
+def test_the_language_of_a_message(text: str, lang: str | None) -> None:
     assert reading.detect_language(text) == lang
 
 
@@ -334,13 +342,70 @@ async def test_hindi_gets_hindi_questions() -> None:
     assert (await rig.say("नहीं")).text.startswith("ठीक है")
 
 
+@pytest.mark.parametrize("reply", ["yes", "ok", "confirm"])
+async def test_a_reply_with_no_language_keeps_hinglish(reply: str) -> None:
+    """The web "Yes" button sends "yes": the result must not turn English."""
+    rig = await _previewed()
+    result = await rig.say(reply)
+    assert result.text.startswith("Order place ho gaya." if reply != "ok" else "Order place karne ke liye")
+    assert ConversationState.model_validate_json(rig.state.model_dump_json()).lang == "hinglish"
+
+
+async def test_yes_and_no_keep_hindi_through_the_high_value_question() -> None:
+    rig = Rig(call(("add_to_cart", {"dish_id": "D2710"})), call(("preview_order", {})), say(""), price=2500)
+    await rig.say("पाव भाजी भेज दो")
+    assert "Rs 2500 का है" in (await rig.say("yes")).text
+    assert (await rig.say("no")).text.startswith("ठीक है")
+
+
+async def test_an_english_sentence_switches_back_to_english() -> None:
+    rig = await _previewed()
+    rig.script(call(("update_cart_item", {"dish_id": "D2710", "qty": 2})), call(("preview_order", {})), say(""))
+    changed = await rig.say("please make that two of them")
+    assert "Shall I place this order?" in changed.text
+    assert (await rig.say("yes")).text.startswith("Order placed.")
+
+
+async def test_the_model_is_told_the_language_of_a_message_that_has_none() -> None:
+    rig = Rig(say("Kuch aur?"), say("Theek hai."), say("Sure."))
+    system = lambda i: rig.llm.calls[i]["messages"][0]["content"]  # noqa: E731
+    await rig.say("kuch accha batao")
+    await rig.say("2")
+    assert "has no language of its own" in system(1) and "Hinglish" in system(1)
+    await rig.say("show me something else")
+    assert "has no language of its own" not in system(2)
+
+
 # ---- 8. asking to see never orders ------------------------------------------------------------
+
+
+# Each has a word that asks to see ("option", "details", "show", "kya hai") and also chooses or changes.
+CHOICES_AND_CHANGES = [
+    "I'll take option 2",
+    "the first option",
+    "2nd option",
+    "swap the second option for something less spicy",
+    "I want option 3",
+    "I want the paneer from those options",
+    "give me the paneer one from the options",
+    "change that option",
+    "replace it with another option",
+    "remove the first option",
+    "make it the other option",
+    "option wala hatao",
+    "yeh option badal do",
+    "dusra wala, details baad mein",
+    "I'll have number 2 from the list",
+    "यह विकल्प हटा दो",
+]
 
 
 @pytest.mark.parametrize(
     "text",
     ["Saare biryani options dikhao", "biryani options", "aaj kya hai", "Authentic Tamil Thali hai ??",
-     "Aur details chahiye on lemon rice", "do you have idli?", "show me desserts", "बिरयानी दिखाओ"],
+     "Aur details chahiye on lemon rice", "do you have idli?", "show me desserts", "बिरयानी दिखाओ",
+     "I want to see the biryani options", "give me some options", "I want details on lemon rice",
+     "pehle biryani options dikhao", "koi doosra option dikhao", "show me the first 3 options"],
 )  # fmt: skip
 def test_show_only_messages(text: str) -> None:
     assert reading.is_show_only(text)
@@ -349,7 +414,8 @@ def test_show_only_messages(text: str) -> None:
 @pytest.mark.parametrize(
     "text",
     ["biryani options dikhao aur sabse sasta order kar do", "Mujhe Rasam Rice khaana hai", "show me the preview",
-     "3rd wala", "haan", "what is my order status?", "cart mein kya hai", "add it", "पाव भाजी भेज दो"],
+     "3rd wala", "haan", "what is my order status?", "cart mein kya hai", "add it", "पाव भाजी भेज दो",
+     *CHOICES_AND_CHANGES],
 )  # fmt: skip
 def test_messages_that_may_change_the_cart(text: str) -> None:
     assert not reading.is_show_only(text)
@@ -372,6 +438,21 @@ async def test_a_show_only_message_cannot_add_or_preview_even_if_the_model_tries
     assert "add_to_cart" not in rig.shop.names() and "preview_order" not in rig.shop.names()
     assert rig.state.pending_preview is None and result.text == "Here is what I found."
     assert "SHOW_ONLY" in rig.llm.calls[1]["messages"][-1]["content"]
+
+
+@pytest.mark.parametrize("text", CHOICES_AND_CHANGES[:4])
+async def test_a_choice_or_change_keeps_the_cart_tools(text: str) -> None:
+    rig = Rig(call(("add_to_cart", {"dish_id": "D2710"})), call(("preview_order", {})), say(""))
+    result = await rig.say(text)
+    assert {"add_to_cart", "update_cart_item", "preview_order"} <= rig.llm.offered_tool_names()
+    assert "add_to_cart" in rig.shop.names() and result.text.startswith("Order preview from")
+
+
+@pytest.mark.parametrize("text", ["Aur details chahiye on lemon rice", "Saare biryani options dikhao"])
+async def test_the_two_reported_show_messages_still_change_nothing(text: str) -> None:
+    rig = Rig(call(("add_to_cart", {"dish_id": "D2710"})), say("Yeh mila."))
+    await rig.say(text)
+    assert "add_to_cart" not in rig.llm.offered_tool_names() and "add_to_cart" not in rig.shop.names()
 
 
 # ---- 9. "cheaper" is checked against the prices ----------------------------------------------

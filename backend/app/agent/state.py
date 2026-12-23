@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.agent.reading import Lang
 from app.schemas import ProfileView
 
 
@@ -52,6 +53,7 @@ class ConversationState(BaseModel):
     turn: int = 0
     messages: list[dict[str, Any]] = Field(default_factory=list)  # OpenAI-style, without the system prompt
     profile: ProfileView | None = None
+    lang: Lang = "en"  # of the latest message that had one: "yes" or "2" keep it (reading.py)
     limits: Limits = Field(default_factory=Limits)
     pending_preview: PendingPreview | None = None
     high_value_asked: bool = False  # the "are you sure about this amount?" question was asked
