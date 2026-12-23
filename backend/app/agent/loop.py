@@ -126,7 +126,7 @@ def summarise(name: str, res: ToolResult) -> str:
     if not res.ok:
         return f"error {d.get('code', '')}"
     if name == "search_restaurants":
-        return f"{d.get('total_matches', 0)} matches"
+        return f"{d.get('total_matches', 0)} restaurants, {d.get('total_dishes', 0)} dishes"
     if name == "get_menu":
         return f"{len(d.get('dishes', []))} dishes"
     if name in CART_RESULTS:
@@ -171,10 +171,10 @@ class Genie:
                 text, ended = await self._gate_turn(st, ctx, decision, user_text), "gate"
         except BudgetExceeded as exc:
             logger.warning("turn stopped by the spend guard: %s", exc)  # never shown to the user
-            text, ended = self._close_failed_turn(st, ctx, render.BUSY_TEXT), "budget"
+            text, ended = self._close_turn(st, ctx, render.BUSY_TEXT), "budget"
         except (LLMUnavailable, LLMRequestError) as exc:
             logger.warning("turn ended, no model: %s", exc)
-            text, ended = self._close_failed_turn(st, ctx, render.BUSY_TEXT), "llm_down"
+            text, ended = self._close_turn(st, ctx, render.BUSY_TEXT), "llm_down"
         card_text = listing.hide_ids(text.replace(ctx.preview_text, ctx.preview_question), st) if ctx.preview_text else None
         text = listing.hide_ids(text, st)  # ids stay in the history and the trace, never on screen
         await emit(TextOut(text=text))
@@ -215,7 +215,11 @@ class Genie:
             for call in result.tool_calls:
                 content = await self._run_model_tool(st, ctx, call.name, call.arguments, call.arguments_error)
                 st.messages.append({"role": "tool", "tool_call_id": call.id, "content": content})
-        return self._close_failed_turn(st, ctx, render.STEP_LIMIT_TEXT), "step_limit"
+            # The user picked a dish ("option 2") and its preview is open. _tidy throws away whatever the
+            # model would say now (the card is the answer), so that last call is not made.
+            if ctx.choice and ctx.preview_text:
+                return self._close_turn(st, ctx, ""), "answer"
+        return self._close_turn(st, ctx, render.STEP_LIMIT_TEXT), "step_limit"
 
     async def _run_model_tool(self, st: ConversationState, ctx: _Turn, name: str, args: dict[str, Any], bad_args: str | None) -> str:
         """Run one tool the model asked for and return the text the model will read."""
@@ -434,8 +438,8 @@ class Genie:
             text = listing.as_option_lines(text, st, ctx.read_back | set(st.cart_ids))
         return grounding.repair(text, problem)
 
-    def _close_failed_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
-        """End a turn that stopped early: keep the history valid and still show any preview opened this turn."""
+    def _close_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
+        """End a turn without a last model reply: keep the history valid and show any preview opened this turn."""
         final = self._compose(st, ctx, text)
         st.messages.append({"role": "assistant", "content": self._compose(st, ctx, text, for_history=True)})
         return final

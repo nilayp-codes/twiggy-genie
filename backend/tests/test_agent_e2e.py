@@ -128,3 +128,21 @@ async def test_allergen_conflict_comes_back_as_json_the_model_can_read(live_url:
 def test_client_repr_hides_the_token() -> None:
     client = McpToolClient("super-secret-token", "http://x/mcp")
     assert "super-secret-token" not in repr(client)
+
+
+async def test_one_connection_lists_the_tools_once(live_url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The SDK lists tools itself before a first call unless we already have: one round trip, not two."""
+    methods: list[str] = []
+    real_send = httpx2.AsyncClient.send
+
+    async def spy(client: httpx2.AsyncClient, request: httpx2.Request, **kwargs: Any) -> httpx2.Response:
+        if request.method == "POST" and request.url.path == "/mcp":
+            methods.append(json.loads(request.content)["method"])
+        return await real_send(client, request, **kwargs)
+
+    token = new_token(live_url)
+    monkeypatch.setattr(httpx2.AsyncClient, "send", spy)
+    async with McpToolClient(token, url=f"{live_url}/mcp") as tools:
+        assert (await tools.call_tool("get_profile", {})).ok
+        assert "search_restaurants" in {s.name for s in await tools.list_tools()}
+    assert methods.count("tools/list") == 1

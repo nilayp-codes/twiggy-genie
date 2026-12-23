@@ -71,6 +71,7 @@ class McpToolClient:
         self._url = url or default_mcp_url()
         self._http: httpx2.AsyncClient | None = None
         self._client: Client | None = None
+        self._specs: list[ToolSpec] = []
 
     def __repr__(self) -> str:  # never show the token
         return f"McpToolClient(url={self._url!r})"
@@ -83,6 +84,10 @@ class McpToolClient:
         self._client = Client(streamable_http_client(self._url, http_client=self._http))
         try:
             await self._client.__aenter__()
+            # Listed here, once: the SDK needs the output schemas before its first tool call and would
+            # otherwise list the tools itself, on top of the agent's own listing (two round trips a turn).
+            result = await self._client.list_tools()
+            self._specs = [ToolSpec(name=t.name, description=t.description or "", input_schema=dict(t.input_schema)) for t in result.tools]
         except BaseException as exc:  # the SDK raises an ExceptionGroup; keep the detail out of the message
             await self._http.aclose()
             if isinstance(exc, (KeyboardInterrupt, SystemExit)):
@@ -99,8 +104,7 @@ class McpToolClient:
 
     async def list_tools(self) -> list[ToolSpec]:
         assert self._client is not None, "use `async with`"
-        result = await self._client.list_tools()
-        return [ToolSpec(name=t.name, description=t.description or "", input_schema=dict(t.input_schema)) for t in result.tools]
+        return self._specs
 
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         assert self._client is not None, "use `async with`"

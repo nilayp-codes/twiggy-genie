@@ -362,15 +362,21 @@ def test_other_messages_are_not_a_choice(text: str) -> None:
 
 
 async def test_after_a_choice_the_models_reason_is_dropped_and_the_preview_confirms() -> None:
-    rig = Rig(
-        call(("add_to_cart", {"dish_id": "D2710"})),
-        call(("preview_order", {})),
-        say("I chose this because it is the best rated and fastest."),
-    )
+    # Only two calls are scripted: a third (the words that would be thrown away) fails the test.
+    rig = Rig(call(("add_to_cart", {"dish_id": "D2710"})), call(("preview_order", {})))
     result = await rig.say("3rd wala")
-    assert "best rated" not in result.text and result.text.startswith("Order preview from")
+    assert len(rig.llm.calls) == 2 and result.ended_by == "answer"
+    assert result.text.startswith("Order preview from")
     assert result.card_text == 'Yeh order place kar doon? Confirm karne ke liye "haan" likhiye, ya bataiye kya badalna hai.'
-    assert "best rated" not in json.dumps(rig.state.messages[-1])
+    last = rig.state.messages[-1]
+    assert last["role"] == "assistant" and "preview" in last["content"]
+
+
+async def test_a_choice_whose_preview_fails_still_gets_the_models_answer() -> None:
+    rig = Rig(call(("preview_order", {})), say("Your cart is empty, which dish shall I add?"))
+    rig.shop.force["preview_order"] = ToolResult.failure("CART_EMPTY", "The cart is empty.")
+    result = await rig.say("option 2")
+    assert len(rig.llm.calls) == 2 and "cart is empty" in result.text
 
 
 # ---- 6. ids never reach the screen ------------------------------------------------------------
