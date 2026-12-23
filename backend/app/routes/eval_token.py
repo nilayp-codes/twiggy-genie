@@ -9,12 +9,13 @@ from app.auth import create_token
 from app.cities import CITY_CENTRES
 from app.db import get_db
 from app.models import User
+from app.routes.deps import limit_eval_token
 from app.schemas import EvalTokenRequest, EvalTokenResponse
 
 router = APIRouter()
 
 
-@router.post("/api/eval/token")
+@router.post("/api/eval/token", dependencies=[Depends(limit_eval_token)])
 def eval_token(body: EvalTokenRequest, db: Session = Depends(get_db)) -> EvalTokenResponse:
     lat, lng = CITY_CENTRES[body.city]
     uid = str(uuid.uuid4())
