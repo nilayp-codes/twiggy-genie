@@ -7,6 +7,7 @@ was shown (cart_hash) and the user, expires after CONFIRMATION_TTL, and works on
 import secrets
 from datetime import datetime, timedelta
 
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.clock import utcnow
@@ -62,4 +63,14 @@ def preview_order(db: Session, user: User, now: datetime | None = None) -> Previ
         needs_high_value_confirmation=needs_high_value,
         expires_at=confirmation.expires_at,
         next_step=NEXT_STEP_HIGH_VALUE.format(limit=settings.high_value_threshold) if needs_high_value else NEXT_STEP,
+    )
+
+
+def expire_open(db: Session, user_id: str, now: datetime) -> None:
+    """Make every unused confirmation of this user expired (their profile changed). The caller commits."""
+    db.execute(
+        update(Confirmation)
+        .where(Confirmation.user_id == user_id, Confirmation.used_at.is_(None))
+        .values(expires_at=now)
+        .execution_options(synchronize_session=False)
     )

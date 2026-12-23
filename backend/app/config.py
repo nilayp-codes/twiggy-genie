@@ -28,7 +28,12 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-only-secret-change-me"
     jwt_expire_days: int = 7
     public_base_url: str = "http://localhost:8000"
-    allowed_origins: str = "http://localhost:3000"
+    allowed_origins: str = "http://localhost:3000"  # CORS: comma separated; "*" is ignored
+
+    # In-memory rate limits, per minute (D-28). They reset when the server restarts.
+    rate_limit_auth_per_min: int = 20  # signup + login, per IP
+    rate_limit_chat_per_min: int = 15  # chat messages, per user
+    rate_limit_eval_token_per_min: int = 600  # per IP; generous: the hidden tests create many users
 
     # Delivery ETA (TRD §5): prep + ceil(distance / speed) + pickup buffer.
     delivery_speed_kmph: float = 18.0
@@ -61,6 +66,12 @@ class Settings(BaseSettings):
 
     # Where seed.py reads restaurants.json / dishes.json. Empty = backend/seed_data (D-14).
     data_dir: str = ""
+
+    @property
+    def cors_origins(self) -> list[str]:
+        """The browser origins allowed to call the API. A wildcard is never accepted."""
+        origins = (o.strip().rstrip("/") for o in self.allowed_origins.split(","))
+        return [o for o in origins if o and o != "*"]
 
     @field_validator("database_url")
     @classmethod

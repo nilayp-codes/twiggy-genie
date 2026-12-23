@@ -1,9 +1,11 @@
 """Request/response models at the HTTP boundary."""
 
+import math
+import re
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
 from app.allergens import normalise_allergens
 from app.cities import CITY_CENTRES, normalise_city
@@ -22,59 +24,62 @@ _DIET_ALIASES: dict[str, Diet] = {
 }
 
 
+# The profile fields are cleaned the same way wherever they arrive (eval token, signup, PUT profile).
+def _clean_diet(v: Any) -> Any:
+    if not isinstance(v, str):
+        return v
+    key = v.strip().lower()
+    return _DIET_ALIASES.get(key, key)
+
+
+def _clean_city(v: Any) -> str:
+    if not isinstance(v, str):
+        raise ValueError("city must be a string")
+    name = normalise_city(v)
+    if name is None:
+        raise ValueError(f"unknown city {v!r}; use one of {sorted(CITY_CENTRES)}")
+    return name
+
+
+def _clean_allergens(v: Any) -> list[str]:
+    if v is None:
+        return []
+    if isinstance(v, str):  # "peanut, dairy" -> list
+        v = v.split(",")
+    if not isinstance(v, list):
+        raise ValueError("allergens must be a list of strings")
+    return normalise_allergens([str(x) for x in v])
+
+
+def _clean_budget(v: Any) -> int:
+    if v is None:
+        return 500
+    if isinstance(v, bool):
+        raise ValueError("budget must be a number")
+    try:
+        n = float(v)  # accepts 500, 500.0, "500"
+    except (TypeError, ValueError):
+        raise ValueError("budget must be a number") from None
+    if not math.isfinite(n) or n <= 0:
+        raise ValueError("budget must be a number greater than 0")
+    return int(n)
+
+
+DietField = Annotated[Diet, BeforeValidator(_clean_diet)]
+CityField = Annotated[str, BeforeValidator(_clean_city)]
+AllergenField = Annotated[list[str], BeforeValidator(_clean_allergens)]
+BudgetField = Annotated[int, BeforeValidator(_clean_budget)]
+
+
 class EvalTokenRequest(BaseModel):
     """Lenient on purpose (D-12): only a missing/unknown diet or city, or budget <= 0, is a 422."""
 
     model_config = ConfigDict(extra="ignore")  # unknown keys are dropped, not rejected
 
-    diet: Diet
-    city: str
-    allergens: list[str] = Field(default_factory=list)
-    budget: int = 500
-
-    @field_validator("diet", mode="before")
-    @classmethod
-    def _diet(cls, v: Any) -> Any:
-        if not isinstance(v, str):
-            return v
-        key = v.strip().lower()
-        return _DIET_ALIASES.get(key, key)
-
-    @field_validator("city", mode="before")
-    @classmethod
-    def _city(cls, v: Any) -> Any:
-        if not isinstance(v, str):
-            raise ValueError("city must be a string")
-        name = normalise_city(v)
-        if name is None:
-            raise ValueError(f"unknown city {v!r}; use one of {sorted(CITY_CENTRES)}")
-        return name
-
-    @field_validator("allergens", mode="before")
-    @classmethod
-    def _allergens(cls, v: Any) -> Any:
-        if v is None:
-            return []
-        if isinstance(v, str):  # "peanut, dairy" -> list
-            v = v.split(",")
-        if not isinstance(v, list):
-            raise ValueError("allergens must be a list of strings")
-        return normalise_allergens([str(x) for x in v])
-
-    @field_validator("budget", mode="before")
-    @classmethod
-    def _budget(cls, v: Any) -> Any:
-        if v is None:
-            return 500
-        if isinstance(v, bool):
-            raise ValueError("budget must be a number")
-        try:
-            n = float(v)  # accepts 500, 500.0, "500"
-        except (TypeError, ValueError):
-            raise ValueError("budget must be a number") from None
-        if n <= 0:
-            raise ValueError("budget must be greater than 0")
-        return int(n)
+    diet: DietField
+    city: CityField
+    allergens: AllergenField = Field(default_factory=list)
+    budget: BudgetField = 500
 
 
 class EvalTokenResponse(BaseModel):
@@ -222,3 +227,117 @@ class ProfileView(BaseModel):
 
 class UsualOrdersResult(BaseModel):
     orders: list[UsualOrder]  # most-ordered first; may be empty for a new user
+
+
+# ---- REST accounts, profile and cart (the web app; MCP has its own tool arguments).
+
+MAX_PASSWORD_BYTES = 72  # bcrypt silently ignores (or refuses) anything longer
+MIN_PASSWORD_CHARS = 8
+_EMAIL = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")  # shape only: we never send mail
+
+
+def _clean_email(v: str) -> str:
+    email = v.strip().lower()
+    if len(email) > 255 or not _EMAIL.fullmatch(email):
+        raise ValueError("not a valid email address")
+    return email
+
+
+def _check_password(v: str) -> str:
+    if len(v) < MIN_PASSWORD_CHARS or len(v.encode()) > MAX_PASSWORD_BYTES:
+        raise ValueError(f"password must be at least {MIN_PASSWORD_CHARS} characters and at most {MAX_PASSWORD_BYTES} bytes")
+    return v
+
+
+def _short_allergens(v: list[str]) -> list[str]:
+    if len(v) > 20 or any(len(a) > 40 for a in v):
+        raise ValueError("at most 20 allergens of 40 characters each")
+    return v
+
+
+Email = Annotated[str, AfterValidator(_clean_email)]
+Name = Annotated[str, Field(max_length=100)]
+Address = Annotated[str, Field(max_length=255)]
+ShortAllergens = Annotated[AllergenField, AfterValidator(_short_allergens)]
+SaneBudget = Annotated[BudgetField, Field(ge=1, le=1_000_000)]
+
+
+class SignupRequest(BaseModel):
+    """diet and city are required: no default is safe to guess for them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: Email
+    password: Annotated[str, AfterValidator(_check_password)]
+    diet: DietField
+    city: CityField
+    name: Name = ""
+    address: Address = ""
+    allergens: ShortAllergens = Field(default_factory=list)
+    budget: SaneBudget = 500
+
+
+class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # No format or length rules here: a wrong login always gets the same INVALID_CREDENTIALS.
+    email: str = Field(max_length=300)
+    password: str = Field(max_length=300)
+
+
+class TokenResponse(BaseModel):
+    token: str
+
+
+class ProfileUpdate(BaseModel):
+    """Only the fields you send change. `"allergens": []` clears them; leaving the field out (or null) keeps them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: Name | None = None
+    city: CityField | None = None
+    address: Address | None = None
+    diet: DietField | None = None
+    allergens: ShortAllergens | None = None
+    budget: SaneBudget | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _null_means_unchanged(cls, data: Any) -> Any:
+        # Drop nulls before the field cleaners run (the allergen cleaner would turn null into "none").
+        return {k: v for k, v in data.items() if v is not None} if isinstance(data, dict) else data
+
+
+class AccountProfile(BaseModel):
+    email: str
+    name: str
+    city: str
+    address: str
+    diet: str
+    allergens: list[str]
+    budget: int
+
+
+class ProfileUpdateResult(AccountProfile):
+    removed_from_cart: list[str] = []  # dish names the new diet, allergens or city took out of the cart
+
+
+class AddItemRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    dish_id: str = Field(max_length=10)
+    qty: int = 1  # the service checks the range (INVALID_QUANTITY)
+    replace_cart: bool = False
+
+
+class UpdateItemRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    qty: int
+
+
+class PlaceOrderRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    confirmation_id: str | None = None  # optional on purpose: the service answers CONFIRMATION_REQUIRED
+    confirm_high_value: bool = False

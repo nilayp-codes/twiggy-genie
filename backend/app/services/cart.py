@@ -228,3 +228,18 @@ def empty_cart(db: Session, cart: Cart, now: datetime) -> None:
     db.execute(delete(CartItem).where(CartItem.cart_id == cart.id))
     cart.restaurant_id = None
     _touch(cart, now)
+
+
+def drop_unorderable(db: Session, user: User, now: datetime, *, everything: bool = False) -> list[str]:
+    """After a profile change: remove the dishes the user may no longer order (or all of them, for a new
+    city). Returns their names. The caller commits. preview and place check again anyway."""
+    state = load_state(db, user)
+    gone = [ln for ln in state.lines if everything or not dish_allowed(user, ln.dish).ok]
+    if state.cart is None or not gone:
+        return []
+    for line in gone:
+        db.delete(line.item)
+    if len(gone) == len(state.lines):
+        state.cart.restaurant_id = None
+    _touch(state.cart, now)
+    return [ln.dish.name for ln in gone]
