@@ -7,7 +7,7 @@ import { LeafMark } from "@/components/icons";
 import { isOpenPreview, type AssistantItem, type ChatState } from "@/lib/chatState";
 import { useSlow } from "@/lib/hooks";
 import type { Cart } from "@/lib/types";
-import { inRupees } from "@/lib/words";
+import { inRupees, withoutIds } from "@/lib/words";
 
 type Actions = { onYes: () => void; onChange: () => void };
 
@@ -64,7 +64,7 @@ export function MessageList({ state, cart, onYes, onChange }: Actions & { state:
       )}
       {/* Screen readers hear a reply once, when it is complete, not piece by piece. */}
       <p role="status" className="sr-only">
-        {state.phase === "idle" && last?.kind === "assistant" ? inRupees(last.text) : ""}
+        {state.phase === "idle" && last?.kind === "assistant" ? inRupees(withoutIds(last.text)) : ""}
       </p>
     </div>
   );

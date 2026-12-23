@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "@/lib/api";
 import { followOrder } from "@/lib/followOrder";
 import type { CartItem, Order, PreviewCardData } from "@/lib/types";
-import { inRupees, rupees } from "@/lib/words";
+import { allergenLine, inRupees, rupees } from "@/lib/words";
 
 export function ItemList({ items }: { items: CartItem[] }) {
   return (
@@ -46,6 +46,7 @@ type PreviewProps = { data: PreviewCardData; open: boolean; onYes: () => void; o
 export function PreviewCard({ data, open, onYes, onChange }: PreviewProps) {
   const { preview, notes } = data;
   const warnings = [...notes, ...preview.warnings];
+  const contains = allergenLine(preview.allergens);
   const card = useRef<HTMLDivElement>(null);
   // The buttons go away once pressed: focus stays on the card instead of falling back to the page.
   const yes = () => {
@@ -60,6 +61,7 @@ export function PreviewCard({ data, open, onYes, onChange }: PreviewProps) {
       </header>
       <div className="px-4 py-3">
         <ItemList items={preview.items} />
+        {contains && <p className="mt-2 text-sm text-muted">{contains}</p>}
         <Totals total={preview.total} eta={preview.eta_min} address={preview.delivery_address} />
         {warnings.length > 0 && (
           <ul className="notice mt-3 space-y-1">

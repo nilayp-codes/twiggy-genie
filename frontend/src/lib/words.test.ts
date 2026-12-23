@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { changedFields, type ProfileFields } from "./profileChanges";
-import { describeStep, inRupees, traceHeadline } from "./words";
+import { emptyChat, reducer } from "./chatState";
+import { allergenLine, describeStep, inRupees, traceHeadline, withoutIds } from "./words";
 
 describe("the trace in plain words", () => {
   it("names what happened and the result", () => {
@@ -35,6 +36,40 @@ describe("inRupees", () => {
 
   it.each(["₹341", "open for 2 hrs 30 min", "Mrs 2 Idli", "Rs without a number", "curs. 5"])("leaves %s alone", (text) => {
     expect(inRupees(text)).toBe(text);
+  });
+});
+
+describe("withoutIds", () => {
+  it.each([
+    ["Veg Dum Biryani (D2118), Sweet Kitchen 36", "Veg Dum Biryani, Sweet Kitchen 36"],
+    ["Try [D2118, D2200] today", "Try today"],
+    ["Swap for D2118 instead", "Swap for instead"],
+    ["- D1824: milder", "- milder"],
+    ["From Chaat Hub (R001).", "From Chaat Hub."],
+  ])("shows %s as %s", (from, to) => {
+    expect(withoutIds(from)).toBe(to);
+  });
+
+  it("leaves amounts and order ids alone", () => {
+    const text = "Rs 2,000, order 8f3d1234-aaaa-bbbb-cccc-1234567890ab, R&D";
+    expect(withoutIds(text)).toBe(text);
+  });
+
+  it("hides an id that arrives split across two token chunks", () => {
+    let state = reducer(emptyChat, { type: "send", text: "biryani" });
+    for (const text of ["Veg Dum Biryani (D2", "118) and R0", "01."]) {
+      state = reducer(state, { type: "event", event: "token", data: { text } });
+    }
+    const reply = state.items.at(-1);
+    expect(reply?.kind === "assistant" ? withoutIds(reply.text) : "").toBe("Veg Dum Biryani and .");
+  });
+});
+
+describe("allergenLine", () => {
+  it("writes the tags in words, and nothing when there are none", () => {
+    expect(allergenLine(["dairy", "tree_nut"])).toBe("Contains: dairy, tree nuts");
+    expect(allergenLine([])).toBeNull();
+    expect(allergenLine(undefined)).toBeNull();
   });
 });
 

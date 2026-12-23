@@ -1,7 +1,7 @@
 // A reply as plain text with a little layout: paragraphs, "- " lists and **bold**. Everything goes
 // through React as text, so nothing in a reply (or in a dish name) can become HTML.
 
-import { inRupees } from "@/lib/words";
+import { inRupees, withoutIds } from "@/lib/words";
 
 const BULLET = /^\s*[-*]\s+/;
 
@@ -32,7 +32,7 @@ function blocks(text: string): { list: boolean; lines: string[] }[] {
 export function Prose({ text }: { text: string }) {
   return (
     <div className="space-y-2 break-words">
-      {blocks(inRupees(text)).map((block, i) =>
+      {blocks(inRupees(withoutIds(text))).map((block, i) =>
         block.list ? (
           <ul key={i} className="list-disc space-y-1 pl-5">
             {block.lines.map((line, j) => <li key={j}>{bold(line)}</li>)}

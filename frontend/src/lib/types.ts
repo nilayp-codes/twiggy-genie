@@ -29,6 +29,7 @@ export type Preview = {
   warnings: string[];
   needs_high_value_confirmation: boolean;
   expires_at: string;
+  allergens?: string[]; // missing on previews saved before it existed
 };
 
 /** `notes` are the limit warnings the agent added ("over your 35 min limit"). */

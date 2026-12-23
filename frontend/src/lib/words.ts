@@ -40,6 +40,20 @@ export function inRupees(text: string): string {
   return text.replace(/\bRs\.?[ \u00a0]*(?=\d)/gi, "₹");
 }
 
+/** The server already takes dish and restaurant ids out of replies. This covers chats saved before it
+    did; it works on the whole text so far, so an id split across two chunks is caught too. */
+export function withoutIds(text: string): string {
+  return text
+    .replace(/[ \t]*[([]\s*(?:[Dd]\d{4}|[Rr]\d{3})(?:\s*[,/&]\s*(?:[Dd]\d{4}|[Rr]\d{3}))*\s*[)\]]/g, "")
+    .replace(/\b(?:D\d{4}|R\d{3})\b:?[ \t]*/g, "");
+}
+
+/** "Contains: tree nuts", from the dishes' own tags. Null when there is nothing to say. */
+export function allergenLine(allergens: string[] | undefined): string | null {
+  if (!allergens?.length) return null;
+  return `Contains: ${allergens.map((a) => (a === "tree_nut" ? "tree nuts" : a)).join(", ")}`;
+}
+
 /** The server's short result ("6 matches", "Rs 343, 1 items") made readable. */
 function result(summary: string): string {
   return inRupees(summary)
