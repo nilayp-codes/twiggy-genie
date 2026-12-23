@@ -4,9 +4,9 @@ export function FormShell({ title, intro, children }: { title: string; intro: Re
   return (
     <div className="min-h-dvh">
       <AppHeader />
-      <main id="main" className="mx-auto w-full max-w-lg px-4 py-8">
-        <h1 className="text-3xl font-bold text-leaf-deep">{title}</h1>
-        <p className="mt-1 mb-5 text-muted">{intro}</p>
+      <main id="main" className="mx-auto w-full max-w-lg px-4 py-4 sm:py-8">
+        <h1 className="text-2xl font-bold text-leaf-deep sm:text-3xl">{title}</h1>
+        <p className="mt-1 mb-3 text-muted sm:mb-5">{intro}</p>
         {children}
       </main>
     </div>
