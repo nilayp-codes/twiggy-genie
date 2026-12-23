@@ -23,6 +23,15 @@ class Limits(BaseModel):
     max_eta_min: int | None = None
 
 
+class SeenDish(BaseModel):
+    """What a tool said about one dish. The code writes option lines and checks price claims from this."""
+
+    name: str
+    price: int
+    restaurant: str = ""
+    eta_min: int | None = None  # this dish ordered alone
+
+
 class PendingPreview(BaseModel):
     """A preview the user has seen and has not yet answered."""
 
@@ -50,6 +59,10 @@ class ConversationState(BaseModel):
     cart_items: int = 0  # items in the cart as of the last cart result; an empty cart means a new request starts
     seen_dish_ids: set[str] = Field(default_factory=set)  # every dish id a tool returned in this conversation
     seen_dish_names: set[str] = Field(default_factory=set)  # and every dish name (lower-case, no "(Large)")
+    dishes: dict[str, SeenDish] = Field(default_factory=dict)  # by dish id
+    restaurants: dict[str, str] = Field(default_factory=dict)  # restaurant id -> name
+    shown_ids: list[str] = Field(default_factory=list)  # dishes named in the last reply ("cheaper" than these)
+    cart_ids: list[str] = Field(default_factory=list)  # dishes in the cart as of the last cart result
 
     def forget_open_questions(self) -> None:
         """Nothing is waiting for a yes any more."""
