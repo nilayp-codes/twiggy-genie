@@ -35,10 +35,10 @@ export function DemoBox() {
   }
 
   return (
-    <form onSubmit={start} className="card flex flex-col gap-4 p-5 shadow-raised" aria-labelledby="demo-title">
+    <form onSubmit={start} className="card flex flex-col gap-3 p-4 shadow-raised sm:gap-4 sm:p-5" aria-labelledby="demo-title">
       <div>
-        <h2 id="demo-title" className="text-2xl font-bold">Try it now</h2>
-        <p className="text-sm text-muted">A throwaway account with the profile you pick. No email needed.</p>
+        <h2 id="demo-title" className="text-xl font-bold sm:text-2xl">Try it now</h2>
+        <p className="text-sm text-muted max-sm:sr-only">A throwaway account with the profile you pick. No email needed.</p>
       </div>
       <DietPicker value={diet} onChange={setDiet} />
       <AllergenPicker value={allergens} onChange={setAllergens} />

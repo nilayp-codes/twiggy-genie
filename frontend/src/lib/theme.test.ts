@@ -56,7 +56,7 @@ describe("components use the theme", () => {
     const code = readFileSync(join(SRC, file), "utf8")
       .replace(/themeColor: "#[0-9a-f]{6}"/, "")
       // state selectors like aria-[current=page] and grid templates are layout and logic, not style
-      .replace(/\b(aria|data)-\[[^\]]*\]|grid-cols-\[[^\]]*\]/g, "");
+      .replace(/\b(aria|data)-\[[^\]]*\]|grid-(cols|rows)-\[[^\]]*\]/g, "");
     expect(code).not.toMatch(/#[0-9a-fA-F]{6}\b|rgba?\(/); // no colours of its own
     expect(code).not.toMatch(/\b[a-z-]+-\[[^\]]+\]/); // no made-up values like w-[13px]
   });
