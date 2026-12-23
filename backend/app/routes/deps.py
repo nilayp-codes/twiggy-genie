@@ -42,5 +42,9 @@ def limit_auth(request: Request) -> None:
     enforce(request.app.state.auth_limiter, _client_ip(request))
 
 
+def limit_summary(request: Request) -> None:
+    enforce(request.app.state.summary_limiter, _client_ip(request))
+
+
 def limit_eval_token(request: Request) -> None:
     enforce(request.app.state.eval_limiter, _client_ip(request))

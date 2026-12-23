@@ -19,12 +19,14 @@ from sqlalchemy.orm import Session
 from app.errors import DomainError, ErrorCode
 from app.models import Dish, Restaurant, User
 from app.schemas import (
+    CatalogSummary,
     DishView,
     MenuResult,
     NameLookup,
     OtherCityMatch,
     RestaurantCard,
     RestaurantRef,
+    SampleDish,
     SearchHit,
     SearchResult,
 )
@@ -36,6 +38,7 @@ DISHES_PER_HIT = 5  # how many matching dishes each search result lists
 MAX_LIMIT = 50
 SIMILAR_CUTOFF = 0.75  # name similarity (0-1) needed to be offered as "did you mean"
 MAX_SUGGESTIONS = 5
+SAMPLE_DISHES = 3  # shown by the signup steps
 
 
 def _distance_km(user: User, restaurant: Restaurant) -> float:
@@ -259,4 +262,51 @@ def get_menu(db: Session, user: User, restaurant_id: str) -> MenuResult:
         dishes=[_dish_view(d, km) for d in allowed],
         hidden_count=len(hidden),
         hidden_reasons=_summarise_hidden(user, hidden),
+    )
+
+
+# ---------------------------------------------------------------- summary (no user)
+
+
+@dataclass(frozen=True)
+class _Eater:
+    """The two things dish_allowed reads. Nobody has signed up yet."""
+
+    diet: str
+    allergens: list[str]
+
+
+def _samples(dishes: list[Dish], restaurants: dict[str, Restaurant]) -> list[SampleDish]:
+    """The best-rated few, no two with the same name or from the same restaurant."""
+    picked: list[Dish] = []
+    for d in sorted(dishes, key=lambda d: (-d.rating, -d.price, d.id)):
+        if all(d.name != p.name and d.restaurant_id != p.restaurant_id for p in picked):
+            picked.append(d)
+        if len(picked) == SAMPLE_DISHES:
+            break
+    return [
+        SampleDish(name=d.name, price=d.price, restaurant=restaurants[d.restaurant_id].name, city=restaurants[d.restaurant_id].city)
+        for d in picked
+    ]
+
+
+def catalog_summary(
+    db: Session, diet: str, allergens: list[str], city: str | None = None, max_price: int | None = None
+) -> CatalogSummary:
+    """What someone with this diet and these allergies could order: the same rule as search
+    (dish_allowed, price), open restaurants only. `city` None means all six."""
+    query = select(Restaurant).where(Restaurant.is_open)
+    if city:
+        query = query.where(Restaurant.city == city)
+    restaurants = {r.id: r for r in db.scalars(query)}
+    eater = _Eater(diet, allergens)
+    allowed = [
+        d
+        for d in db.scalars(select(Dish).where(Dish.restaurant_id.in_(list(restaurants))))
+        if (max_price is None or d.price <= max_price) and dish_allowed(eater, d).ok
+    ]
+    return CatalogSummary(
+        dish_count=len(allowed),
+        restaurant_count=len({d.restaurant_id for d in allowed}),
+        samples=_samples(allowed, restaurants),
     )

@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     # In-memory rate limits, per minute (D-28). They reset when the server restarts.
     rate_limit_auth_per_min: int = 20  # signup + login, per IP
     rate_limit_chat_per_min: int = 15  # chat messages, per user
+    rate_limit_summary_per_min: int = 120  # per IP; the signup steps ask on every change
     rate_limit_eval_token_per_min: int = 600  # per IP; generous: the hidden tests create many users
 
     # Delivery ETA (TRD §5): prep + ceil(distance / speed) + pickup buffer.

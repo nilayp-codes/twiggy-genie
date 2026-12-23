@@ -135,6 +135,21 @@ class SearchResult(BaseModel):
     hidden_reasons: list[str] = []  # e.g. "5 hidden: contain soy"
 
 
+class SampleDish(BaseModel):
+    name: str
+    price: int
+    restaurant: str
+    city: str
+
+
+class CatalogSummary(BaseModel):
+    """Counts for someone who has not signed up yet: catalog facts only, nothing about any user."""
+
+    dish_count: int
+    restaurant_count: int  # open restaurants with at least one dish counted above
+    samples: list[SampleDish]
+
+
 class OtherCityMatch(BaseModel):
     """A name that exists elsewhere. Deliberately no id: it can't be opened or ordered from."""
 
