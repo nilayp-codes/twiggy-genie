@@ -42,7 +42,7 @@ def _distance_km(user: User, restaurant: Restaurant) -> float:
     return haversine_km(user.lat, user.lng, restaurant.lat, restaurant.lng)
 
 
-def _dish_view(d: Dish) -> DishView:
+def _dish_view(d: Dish, km: float) -> DishView:
     return DishView(
         id=d.id,
         name=d.name,
@@ -53,6 +53,7 @@ def _dish_view(d: Dish) -> DishView:
         allergens=list(d.allergens),
         prep_minutes=d.prep_minutes,
         rating=d.rating,
+        eta_min=eta_min(d.prep_minutes, km),
     )
 
 
@@ -130,7 +131,7 @@ def _hit(r: Restaurant, matches: list[Dish], km: float) -> SearchHit:
             **_card_fields(r, _median_eta(matches, km)),
             "price_min": min(prices),
             "price_max": max(prices),
-            "matching_dishes": [_dish_view(d) for d in best],
+            "matching_dishes": [_dish_view(d, km) for d in best],
         }
     )
 
@@ -161,6 +162,7 @@ def search_restaurants(
     dishes = _dishes_by_restaurant(db, [r.id for r in candidates])
     hits: list[SearchHit] = []
     hidden: list[Dish] = []
+    total_dishes = 0
     for r in candidates:
         km = _distance_km(user, r)
         fitting = [d for d in dishes[r.id] if filters.accepts(d, r, km)]  # matches the search
@@ -168,9 +170,11 @@ def search_restaurants(
         hidden += [d for d in fitting if not dish_allowed(user, d).ok]  # matched, but not for this user
         if matches:  # a restaurant with nothing the user may eat is not a result
             hits.append(_hit(r, matches, km))
+            total_dishes += len(matches)
     hits.sort(key=lambda h: (-h.rating, h.eta_min or 0, h.id))
     return SearchResult(
         total_matches=len(hits),
+        total_dishes=total_dishes,
         restaurants=hits[: max(1, min(limit, MAX_LIMIT))],
         hidden_count=len(hidden),
         hidden_reasons=_summarise_hidden(user, hidden),
@@ -249,11 +253,10 @@ def get_menu(db: Session, user: User, restaurant_id: str) -> MenuResult:
     all_dishes = _dishes_by_restaurant(db, [restaurant.id])[restaurant.id]
     allowed = [d for d in all_dishes if dish_allowed(user, d).ok]
     hidden = [d for d in all_dishes if not dish_allowed(user, d).ok]
+    km = _distance_km(user, restaurant)
     return MenuResult(
-        restaurant=RestaurantCard.model_validate(
-            _card_fields(restaurant, _median_eta(allowed, _distance_km(user, restaurant)))
-        ),
-        dishes=[_dish_view(d) for d in allowed],
+        restaurant=RestaurantCard.model_validate(_card_fields(restaurant, _median_eta(allowed, km))),
+        dishes=[_dish_view(d, km) for d in allowed],
         hidden_count=len(hidden),
         hidden_reasons=_summarise_hidden(user, hidden),
     )

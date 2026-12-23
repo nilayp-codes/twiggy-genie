@@ -62,6 +62,7 @@ def preview_order(db: Session, user: User, now: datetime | None = None) -> Previ
         warnings=cart_service.budget_warnings(user, total),
         needs_high_value_confirmation=needs_high_value,
         expires_at=confirmation.expires_at,
+        allergens=sorted({a for line in state.lines for a in line.dish.allergens}),
         next_step=NEXT_STEP_HIGH_VALUE.format(limit=settings.high_value_threshold) if needs_high_value else NEXT_STEP,
     )
 

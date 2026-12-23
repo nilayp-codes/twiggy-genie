@@ -100,6 +100,7 @@ class DishView(BaseModel):
     allergens: list[str]
     prep_minutes: int
     rating: float
+    eta_min: int | None = None  # this dish ordered alone: prep + travel + pickup. Quote this, not prep_minutes.
 
 
 class RestaurantRef(BaseModel):
@@ -125,8 +126,9 @@ class SearchHit(RestaurantCard):
 
 
 class SearchResult(BaseModel):
-    total_matches: int  # before `limit`
+    total_matches: int  # matching RESTAURANTS, before `limit`
     restaurants: list[SearchHit]
+    total_dishes: int = 0  # matching dishes the user may eat, across all of them (not only those listed)
     # Dishes that fit the search (query, price, spice, ...) but were left out because of the
     # user's diet or allergens. Without this, "nothing suits you" looks like "the city has none".
     hidden_count: int = 0
@@ -188,6 +190,7 @@ class PreviewResult(BaseModel):
     needs_high_value_confirmation: bool
     expires_at: datetime
     next_step: str
+    allergens: list[str] = []  # every allergen tag of every dish in this order
 
 
 class OrderView(BaseModel):
