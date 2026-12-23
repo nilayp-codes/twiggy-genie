@@ -17,13 +17,17 @@ function setAddressBar(conversationId: string | null): void {
 function useAccountData(ready: boolean) {
   const [cart, setCart] = useState<Cart | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [conversations, setConversations] = useState<ConversationSummary[] | null>(null); // null: not read yet
+  // Only shown while there is nothing to show: after one good read, the last answer stays on screen.
+  const [failed, setFailed] = useState({ cart: false, chats: false });
 
   const reloadCart = useCallback(() => {
-    api<Cart>("/api/cart").then(setCart).catch(() => undefined);
+    api<Cart>("/api/cart").then(setCart).catch(() => setFailed((f) => ({ ...f, cart: true })));
   }, []);
   const reloadList = useCallback(() => {
-    api<ConversationSummary[]>("/api/conversations").then(setConversations).catch(() => undefined);
+    api<ConversationSummary[]>("/api/conversations")
+      .then(setConversations)
+      .catch(() => setFailed((f) => ({ ...f, chats: true })));
   }, []);
 
   useEffect(() => {
@@ -33,14 +37,14 @@ function useAccountData(ready: boolean) {
     reloadList();
   }, [ready, reloadCart, reloadList]);
 
-  return { cart, setCart, profile, conversations, reloadCart, reloadList };
+  return { cart, setCart, profile, conversations, failed, reloadCart, reloadList };
 }
 
 export function useChat(ready: boolean) {
   const [state, dispatch] = useReducer(reducer, emptyChat);
   const [draft, setDraft] = useState("");
   const [opening, setOpening] = useState(false);
-  const { cart, setCart, profile, conversations, reloadCart, reloadList } = useAccountData(ready);
+  const { cart, setCart, profile, conversations, failed, reloadCart, reloadList } = useAccountData(ready);
   // Each conversation shown gets a number. Anything still arriving for an older one is ignored.
   const view = useRef({ id: 0, abort: new AbortController() });
   const sending = useRef(-1); // the view a message is being sent from: a double Enter sends once
@@ -105,5 +109,5 @@ export function useChat(ready: boolean) {
     reloadList();
   }, [state, opening, deps, reloadList]);
 
-  return { state, cart, profile, conversations, draft, setDraft, opening, open, submit };
+  return { state, cart, profile, conversations, failed, draft, setDraft, opening, open, submit };
 }

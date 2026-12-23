@@ -6,7 +6,7 @@ import { useState, useSyncExternalStore } from "react";
 
 import { Field } from "@/components/forms";
 import { FormShell, SubmitRow } from "@/components/FormShell";
-import { api } from "@/lib/api";
+import { ApiError, api } from "@/lib/api";
 import { setToken } from "@/lib/session";
 import { useSubmit } from "@/lib/useForm";
 
@@ -24,6 +24,12 @@ export function LoginForm() {
   function onSubmit(event: React.FormEvent) {
     event.preventDefault();
     void submit(async () => {
+      // The server answers an empty form with "wrong email or password", which is not the problem.
+      const empty = [!email.trim() && "email", !password && "password"].filter(Boolean);
+      if (empty.length > 0) {
+        const problems = empty.map((field) => ({ field, problem: `enter your ${field}` }));
+        throw new ApiError("INVALID_INPUT", "Enter your email and password.", 422, { problems });
+      }
       const body = { email, password };
       const { token } = await api<{ token: string }>("/api/auth/login", { method: "POST", body, auth: false });
       setToken(token);

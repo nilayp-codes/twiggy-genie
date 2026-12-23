@@ -4,8 +4,11 @@ import { ItemList } from "@/components/chat/Cards";
 import type { Cart } from "@/lib/types";
 import { inRupees, rupees } from "@/lib/words";
 
-export function CartPanel({ cart }: { cart: Cart | null }) {
-  if (!cart) return <p className="text-sm text-muted">Loading your cart…</p>;
+export function CartPanel({ cart, failed }: { cart: Cart | null; failed: boolean }) {
+  if (!cart) {
+    const text = failed ? "Could not load your cart. Reload the page to try again." : "Loading your cart…";
+    return <p role="status" className="text-sm text-muted">{text}</p>;
+  }
   if (cart.items.length === 0) {
     return <p className="text-sm text-muted">Your cart is empty. Ask Genie for something and it will show up here.</p>;
   }
@@ -30,6 +33,7 @@ export function CartPanel({ cart }: { cart: Cart | null }) {
 
 /** The one-line summary on a phone's bottom bar. */
 export function cartSummary(cart: Cart | null): string {
-  if (!cart || cart.item_count === 0) return "Cart is empty";
+  if (!cart) return "Your cart"; // not read yet: "empty" would be a guess
+  if (cart.item_count === 0) return "Cart is empty";
   return `${cart.item_count} ${cart.item_count === 1 ? "item" : "items"} · ${rupees(cart.subtotal)}`;
 }

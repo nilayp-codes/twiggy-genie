@@ -18,7 +18,7 @@ import { useChat } from "@/lib/useChat";
 import type { Cart } from "@/lib/types";
 import { inRupees } from "@/lib/words";
 
-function CartOnPhone({ cart }: { cart: Cart | null }) {
+function CartOnPhone({ cart, failed }: { cart: Cart | null; failed: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="md:hidden">
@@ -35,7 +35,7 @@ function CartOnPhone({ cart }: { cart: Cart | null }) {
               <CrossIcon />
             </button>
           </div>
-          <CartPanel cart={cart} />
+          <CartPanel cart={cart} failed={failed} />
         </div>
       </Modal>
     </div>
@@ -55,10 +55,14 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
   return (
     <main id="main" className="flex min-w-0 flex-1 flex-col">
       <h1 className="sr-only">Chat with Genie</h1>
-      <div ref={box} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6">
+      {/* tabIndex -1: a place for focus to land, not a control, so no ring around the whole chat.
+          relative: the screen-reader-only labels are positioned, and without it they make the PAGE scroll. */}
+      <div ref={box} tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto px-3 py-4 focus-visible:shadow-none focus-visible:outline-none sm:px-6">
         <div className="mx-auto max-w-2xl">
           {opening && <p role="status" className="text-muted">{openingSlow ? "Waking up the kitchen…" : "Opening the chat…"}</p>}
-          {!opening && state.items.length === 0 && <EmptyChat profile={chat.profile} onPick={submit} />}
+          {!opening && state.items.length === 0 && (
+            <EmptyChat profile={chat.profile} onPick={(text) => { box.current?.focus(); submit(text); }} />
+          )}
           <MessageList state={state} onYes={() => submit("yes")} onChange={() => input.current?.focus()} />
         </div>
       </div>
@@ -69,7 +73,7 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
             busy={busy} profile={chat.profile} inputRef={input} />
         </div>
       </div>
-      <CartOnPhone cart={chat.cart} />
+      <CartOnPhone cart={chat.cart} failed={chat.failed.cart} />
     </main>
   );
 }
@@ -81,7 +85,7 @@ export function ChatScreen() {
   if (!ready) return <p role="status" className="p-4 text-muted">Loading…</p>;
 
   const list = (
-    <ConversationList conversations={chat.conversations} current={chat.state.conversationId}
+    <ConversationList conversations={chat.conversations} failed={chat.failed.chats} current={chat.state.conversationId}
       onOpen={(id) => { setDrawer(false); void chat.open(id); }} />
   );
   const openDrawer = (
@@ -96,9 +100,10 @@ export function ChatScreen() {
       <div className="flex min-h-0 flex-1">
         <aside className="flex w-60 shrink-0 flex-col border-r border-line p-3 max-lg:hidden">{list}</aside>
         <ChatColumn chat={chat} />
-        <aside aria-labelledby="cart-title" className="w-72 shrink-0 overflow-y-auto border-l border-line bg-card p-4 max-md:hidden">
+        {/* tabIndex 0: a long cart scrolls, and a keyboard must be able to reach it to scroll */}
+        <aside aria-labelledby="cart-title" tabIndex={0} className="w-72 shrink-0 overflow-y-auto border-l border-line bg-card p-4 max-md:hidden">
           <h2 id="cart-title" className="mb-3 text-xl font-bold">Your cart</h2>
-          <CartPanel cart={chat.cart} />
+          <CartPanel cart={chat.cart} failed={chat.failed.cart} />
         </aside>
       </div>
       <Modal open={drawer} onClose={() => setDrawer(false)} label="Your chats" className="drawer">

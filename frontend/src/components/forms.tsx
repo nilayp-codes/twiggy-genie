@@ -30,7 +30,8 @@ export function CitySelect({ value, onChange, error }: { value: string; onChange
   return (
     <div>
       <label className="label" htmlFor="city">City</label>
-      <select id="city" className="field" value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={Boolean(error)}>
+      <select id="city" className="field" value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={Boolean(error)}
+        aria-describedby={error ? "city-error" : undefined}>
         {CITIES.map((city) => <option key={city}>{city}</option>)}
       </select>
       <FieldError name="city" error={error} />

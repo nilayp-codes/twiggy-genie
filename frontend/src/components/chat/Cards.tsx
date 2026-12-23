@@ -2,7 +2,7 @@
 
 // The order preview (with its two buttons) and the card for a placed or cancelled order.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { api } from "@/lib/api";
 import { followOrder } from "@/lib/followOrder";
@@ -46,8 +46,14 @@ type PreviewProps = { data: PreviewCardData; open: boolean; onYes: () => void; o
 export function PreviewCard({ data, open, onYes, onChange }: PreviewProps) {
   const { preview, notes } = data;
   const warnings = [...notes, ...preview.warnings];
+  const card = useRef<HTMLDivElement>(null);
+  // The buttons go away once pressed: focus stays on the card instead of falling back to the page.
+  const yes = () => {
+    card.current?.focus();
+    onYes();
+  };
   return (
-    <div role="group" aria-label="Order preview" className={`card rise overflow-hidden ${open ? "border-leaf shadow-raised" : ""}`}>
+    <div ref={card} tabIndex={-1} role="group" aria-label="Order preview" className={`card rise overflow-hidden ${open ? "border-leaf shadow-raised" : ""}`}>
       <header className="border-b border-line bg-leaf-soft px-4 py-2">
         <p className="text-xs font-bold tracking-wide text-leaf-deep uppercase">Order preview · not placed yet</p>
         <h2 className="text-lg font-bold break-words">{preview.restaurant_name}</h2>
@@ -65,7 +71,7 @@ export function PreviewCard({ data, open, onYes, onChange }: PreviewProps) {
         )}
         {open ? (
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            <button type="button" className="btn-primary" onClick={onYes}>Yes, place order</button>
+            <button type="button" className="btn-primary" onClick={yes}>Yes, place order</button>
             <button type="button" className="btn-secondary" onClick={onChange}>Change something</button>
           </div>
         ) : (

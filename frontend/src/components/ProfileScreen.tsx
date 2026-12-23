@@ -40,7 +40,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
           {result.removed_from_cart.length > 0 && (
             <p>Taken out of your cart because of this change: {result.removed_from_cart.join(", ")}.</p>
           )}
-          <p><Link href="/chat" className="font-bold underline">Back to the chat</Link></p>
+          <p><Link href="/chat" className="inline-flex min-h-11 items-center font-bold underline">Back to the chat</Link></p>
         </div>
       )}
       <SubmitRow busy={busy} slow={slow} error={formError} label="Save changes" />

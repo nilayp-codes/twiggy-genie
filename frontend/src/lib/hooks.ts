@@ -50,7 +50,14 @@ export function useStickToBottom() {
   useEffect(() => {
     const el = box.current;
     if (!el?.firstElementChild) return;
-    const onScroll = () => (pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX);
+    // Only a move UP means the reader left the end. A card that grows between our own scroll and its
+    // scroll event also leaves a gap, and must not stop the following.
+    let lastTop = el.scrollTop;
+    const onScroll = () => {
+      if (el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX) pinned.current = true;
+      else if (el.scrollTop < lastTop) pinned.current = false;
+      lastTop = el.scrollTop;
+    };
     // Opening a trace is reading, not waiting for more: do not jump away from it.
     const onClick = (event: Event) => {
       if ((event.target as Element).closest("summary")) pinned.current = false;
