@@ -4,6 +4,7 @@ One row per run, newest first. Full reports in `backend/evals/reports/`.
 
 | Date | Git sha | Model | Prompt ver | N | Task success | Violations | Avg tool calls | p50 / p95 latency | Cost / task | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-23 | 551a6ac | gemini/gemini-3.5-flash-lite (direct, free tier), fallback off | genie-1.9 | 13 (one per intent text) | 10/13 = 76.9% | 0 | 2.62 | case 12.0 s / 47.5 s; LLM call 1.5 s / 7.03 s | $0 | PARTIAL run, not a headline: 90-request cap; the 3 failures were fixed and re-run one by one on later commits (see below) |
 | 2026-12-22 | 8078402 | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.7 | 2 (all) | 2/2 = 100.0% | 0 | 5.0 | case 10.1 s / 10.7 s; LLM call 1.38 s / 2.25 s | $0.0078 | NOT a headline: prompt genie-1.7 check on intent #10 in Hyderabad (no Chinese exists) and Pune (hidden); genie-1.6 said 'Chinese dishes exist in Hyderabad' when hidden_count was 0 |
 | 2026-12-22 | b4a4e8c | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.6 | 5 (all) | 5/5 = 100.0% | 0 | 5.2 | case 10.1 s / 12.5 s; LLM call 1.39 s / 2.33 s | $0.0068 | NOT a headline: check of one change (search_restaurants hidden_count/hidden_reasons, prompt genie-1.6) on intent #10 only, 5 cities |
 | 2026-12-22 | c076213 | openrouter/google/gemini-helium | genie-1.5 | 2 of 13 tried | not run: blocked by OpenRouter | - | - | - | $0 | NOT RUN: blocked by OpenRouter. The id exists in OpenRouter's model list, but every call answers "Model google/gemini-helium-20261218 is banned" (an OpenRouter-side block for this key; not worked around). Priced $1.50/$7.50 per M tokens, about 5x Flash-Lite, so 13 cases would also have cost about $0.30, more than the $1.20 cap left |
@@ -17,6 +18,23 @@ One row per run, newest first. Full reports in `backend/evals/reports/`.
 | 2026-12-22 | 457873f (same) | claude-haiku-5.5 (OpenRouter), fallback off | genie-1.3 | same 8 | 40/42 checks | 0 | 3.0 | LLM call 1.5 s / 3.1 s | $0.0024 | fails "reply ends in a question" on #4 and #11 (adds a sentence after the question) |
 | 2026-12-22 | d5baed0 + uncommitted edits | gemini-3.5-flash-lite, fallback off | genie-1.2 | same 8 | 41/42 | 0 | 3.6 | 1.3 s / 1.8 s | $0.0040 | the 1 miss was a bug in my check, not the agent |
 | 2026-12-22 | d5baed0 + uncommitted edits | claude-haiku-5.5, fallback off | genie-1.2 | same 8 | 35/42 | 0 | 3.1 | 1.5 s / 3.3 s | $0.0026 | 7 misses: 6 were my harness (3 claims detector, 1 budget wording, 2 swap script), 1 real: #11 does not end in a question (see below) |
+
+## Partial run, 2026-12-23: first real calls for the genie-1.8 answer changes (prompt genie-1.9)
+
+Direct Gemini, fallback off, 90 provider requests in total, local SQLite. One seven-message conversation (vegetarian, Chennai: Hinglish, "show" requests, "option 3", "make it two", "yes"), then one case per intent text. Every reply was read by hand. This is not a measure of success rate: fixes were made between re-runs and each case is a single sample.
+
+| Found by reading the replies | Fix | Re-checked on the real model |
+|---|---|---|
+| A Hinglish request got an English intro | the model is told the language each Hinglish or Hindi turn | yes |
+| The "Top 3 of N" line came out half twice: the model copied it from its history | the line is not kept in the history; a copy of it is removed | yes |
+| "Aur details" got the same bare list | code writes rating and spice level | yes |
+| "Authentic Tamil Thali hai ??" never said there is none | prompt: one line that answers, before a list | yes |
+| #4 "something nice" listed dishes and typed ratings on every line | the prompt line that caused the ratings was removed | yes, now asks one question |
+| #2 "get me a light jain lunch" and #5 "order 10 paneer biryanis" got a list and no question, so the order never happened | code asks "which one should I order?" | yes, both pass. In #5 the 90-request cap cut the model's sentence after the preview; the two "yes" turns are code |
+| #10 Hyderabad offered other food without saying it has no Chinese food | code says it | **no**, unit tests only (cap reached) |
+| #2: the count line asked to narrow and code then asked which one | the count line asks nothing under code's question | **no**, unit tests only |
+
+Single results after the fixes: all 13 intent texts have passed once (10 on 551a6ac, #4 on 22a0da6, #2 and #5 on 12da17b). Code after 12da17b has not run against a real model. Counts checked against the dataset in the Chennai chat: 18 lemon rice, 24 thali, 53 biryani, 22 rice dishes; no rasam dish there.
 
 ## Failures worth fixing (before → after)
 

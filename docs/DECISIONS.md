@@ -202,6 +202,15 @@ Decision (after a real user test; prompt `genie-1.8`):
 Alternatives: prompt rules only (prompts alone did not hold before); the model writing the lines and code verifying each number (parsing free text is weaker than writing it).
 Why: every price, time, count and name on screen then comes from the server, and the rules can be tested without a model.
 
+Changed 2026-12-23, after the first real-model run of this decision (prompt `genie-1.9`, direct Gemini; EVAL_LOG has the run):
+- "Only show" (item 5): a choice or a change is never show-only. The word "option" had removed the cart tools from "I'll take option 2" and "swap the second option". "pehle" (first) and "koi doosra" (another) are no longer read as choices.
+- Language (item 5): `ConversationState.lang` keeps the language of the latest message that had one; "yes", "no", "ok", "confirm", "cancel" and numbers have none. A real English sentence ("make it two") switches to English. The model is told the language on every Hinglish or Hindi turn, because the prompt's general rule still gave an English intro.
+- Item 1: name-only list lines and table rows are rewritten too. More than 3 dishes with model-typed prices: one rewrite, then code rebuilds the list from the first 3 dishes named. A cart or order read back is exempt.
+- Item 2: the count line is no longer kept in the history (the model copied it back). Under code's own question the count does not also ask to narrow.
+- New: code writes rating and spice when details are asked for (a prompt line made the model add them everywhere); code asks "which one should I order?" when an order request got only a list (the prompt alone did not); code says a named cuisine is missing when the search shows it and the reply does not.
+- The eval scorer reads the raw reply as well, so hiding ids on screen does not hide an invented id from it.
+Alternatives to the new code text: more prompt lines, each of which would have been tuned to one eval sentence.
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
