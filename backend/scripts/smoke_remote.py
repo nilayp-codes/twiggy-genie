@@ -215,6 +215,16 @@ def of(events: Events, name: str) -> list[dict[str, Any]]:
     return [data for event, data in events if event == name]
 
 
+def check_summary(http: httpx2.Client, base: str, auth: dict[str, str]) -> None:
+    """The public signup counts equal what search allows the account just made."""
+    query = {"city": "Bengaluru", "diet": "veg", "allergens": "peanut", "max_price": "300"}
+    r = http.get(f"{base}/api/catalog/summary", params=query)
+    public = r.json() if r.status_code == 200 else {}
+    mine = http.get(f"{base}/api/restaurants", headers=auth, params={"max_price": "300"}).json()
+    got = (public.get("dish_count"), public.get("restaurant_count"))
+    report(got == (mine["total_dishes"], mine["total_matches"]), "GET /api/catalog/summary -> the counts search gives", f"{r.status_code} {got}")
+
+
 def check_account(http: httpx2.Client, base: str) -> dict[str, str] | None:
     """Signup, login, profile read and edit. Returns the auth header of the new account."""
     email, password = f"smoke-{secrets.token_hex(8)}@example.com", secrets.token_urlsafe(18)
@@ -232,6 +242,7 @@ def check_account(http: httpx2.Client, base: str) -> dict[str, str] | None:
     p = http.get(f"{base}/api/profile", headers=auth).json()
     ok = (p.get("diet"), p.get("allergens"), p.get("city")) == ("veg", ["peanut"], "Bengaluru")
     report(ok, "GET /api/profile -> what was signed up", f"{p.get('diet')} {p.get('allergens')} {p.get('city')}")
+    check_summary(http, base, auth)
     p = http.put(f"{base}/api/profile", headers=auth, json={"budget": 800}).json()
     report(p.get("budget") == 800 and p.get("allergens") == ["peanut"], "PUT /api/profile changes only the budget", str(p.get("budget")))
     return auth
