@@ -13,6 +13,8 @@ The backend is one Docker web service (FastAPI + the MCP server at `/mcp`) on Re
 | `GEMINI_API_KEY` | yes (deployed) | Google AI Studio key (free tier) used by the agent. |
 | `OPENROUTER_API_KEY` | no, never on Render | Local development and evals only. |
 | `LLM_PRIMARY`, `LLM_FALLBACK` | set by `render.yaml` | `gemini/gemini-3.5-flash-lite`, then `gemini/gemini-3.1-flash-lite`. |
+| `LLM_TIMEOUT_S` | no (default 60) | Seconds one model call may take. `render.yaml` sets 25; a call that times out goes straight to the fallback model. |
+| `MALLOC_ARENA_MAX` | set in the Dockerfile | 2, to lower memory use on the 512 MB instance. |
 | `SIM_SPEED` | no (default 1) | Order simulator speed-up for the stages after the 3-minute cancel window (D-19). 1 = real time, 10 = ten simulated minutes per real minute (a 35 minute order finishes in about 6). `render.yaml` sets 10. |
 | `CONFIRMATION_TTL_MIN` | no (default 10) | Minutes a `preview_order` confirmation id stays valid. |
 | `HIGH_VALUE_THRESHOLD` | no (default 2000) | A total above this (₹) needs a second explicit confirmation. |

@@ -8,6 +8,10 @@ ENV UV_COMPILE_BYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH"
 
+# glibc keeps a separate memory pool per group of threads (up to 8 per CPU core). Two is enough for
+# this server and saves memory on a 512 MB host.
+ENV MALLOC_ARENA_MAX=2
+
 RUN useradd --create-home --uid 1000 app
 WORKDIR /app
 
