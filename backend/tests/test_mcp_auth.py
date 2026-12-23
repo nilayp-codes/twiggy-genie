@@ -25,7 +25,7 @@ def _body(r: Any) -> dict[str, Any]:
 
 def test_health(client: TestClient) -> None:
     body = client.get("/health").json()
-    assert body == {"ok": True, "seeded": True, "restaurants": 120, "dishes": 3000}
+    assert {k: body[k] for k in ("ok", "seeded", "restaurants", "dishes")} == {"ok": True, "seeded": True, "restaurants": 120, "dishes": 3000}
 
 
 def test_mcp_without_token_is_401(client: TestClient) -> None:

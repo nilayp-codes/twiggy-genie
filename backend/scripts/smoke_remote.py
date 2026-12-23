@@ -39,6 +39,7 @@ def check_health(http: httpx2.Client, base: str) -> None:
         body = r.json() if r.status_code == 200 else {}
         report(r.status_code == 200 and body.get("ok") is True, "GET /health -> 200", f"{r.status_code}")
         print(f"INFO  first /health took {secs:.2f}s" + ("  (cold start?)" if secs > 5 else ""))
+        print(f"INFO  database={body.get('database')} memory={body.get('memory_mb')} MB peak={body.get('peak_memory_mb')} MB")
         counts = (body.get("restaurants"), body.get("dishes"))
         report(
             body.get("seeded") is True and counts == (120, 3000),

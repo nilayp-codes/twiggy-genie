@@ -12,6 +12,7 @@ import app.db
 import app.seed
 from app.main import create_app
 from app.models import Dish, Restaurant
+from app.routes.health import memory_mb
 from app.seed import seed, seed_if_empty
 
 
@@ -31,6 +32,9 @@ def _health(client: TestClient) -> dict[str, object]:
     r = client.get("/health")
     assert r.status_code == 200
     body: dict[str, object] = r.json()
+    # Memory differs by machine (None on Windows), so only the other fields are compared.
+    assert body.pop("database") == "sqlite" and {"memory_mb", "peak_memory_mb"} <= set(body)
+    del body["memory_mb"], body["peak_memory_mb"]
     return body
 
 
@@ -87,6 +91,13 @@ def test_missing_dataset_files_do_not_stop_the_app(
     finally:
         monkeypatch.delenv("DATA_DIR")
         get_settings.cache_clear()
+
+
+def test_memory_is_read_from_proc_status_in_mb(tmp_path: Path) -> None:
+    status = tmp_path / "status"
+    status.write_text("Name:\tpython\nVmHWM:\t  307200 kB\nVmRSS:\t  204800 kB\n")
+    assert memory_mb("VmHWM", status) == 300 and memory_mb("VmRSS", status) == 200
+    assert memory_mb("VmSwap", status) is None and memory_mb("VmRSS", tmp_path / "missing") is None
 
 
 def test_health_stays_200_when_the_database_cannot_be_read(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
