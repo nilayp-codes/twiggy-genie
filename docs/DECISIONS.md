@@ -184,6 +184,7 @@ Reply text: sent only after the turn's grounding check, in small chunks. The mod
 History: the model gets the newest whole turns up to 80,000 characters of JSON (`app/agent/history.py`). A turn is never split, so a tool call keeps its result, and the current turn always goes. The saved state keeps everything. The largest conversation in the saved eval runs is about 15,000 characters.
 Alternatives: run the turn inside the request (a disconnect cancels it, possibly between placing an order and saving); a job queue and polling (another service); token streaming from the model; WebSockets.
 Known limits: a server restart during a turn loses that reply (shutdown waits up to 20 s, and by then tool calls to our own `/mcp` may already be refused); the state row grows with a very long chat.
+Memory on the live free instance (512 MB), read from `/health` on 2026-12-23: 366 MB after startup, about 424 MB once chat turns have run. LiteLLM is loaded at startup, so there is little headroom for another heavy dependency.
 
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
