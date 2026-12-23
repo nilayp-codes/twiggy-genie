@@ -2,7 +2,7 @@
 
 // The form pieces shared by the demo box, signup, login and profile.
 
-import { ALLERGENS, CITIES, DIETS, allergenLabel } from "@/lib/options";
+import { ALLERGENS, CITIES, DIETS, allergenChip } from "@/lib/options";
 import type { Diet } from "@/lib/types";
 
 export type Errors = Record<string, string>;
@@ -66,8 +66,8 @@ export function AllergenPicker({ value, onChange, error }: { value: string[]; on
       <div className="flex flex-wrap gap-2">
         {options.map((tag) => (
           <label key={tag} className="chip">
-            <input type="checkbox" className="sr-only" checked={value.includes(tag)} onChange={() => toggle(tag)} />
-            {allergenLabel(tag)}
+            <input type="checkbox" name="allergens" className="sr-only" checked={value.includes(tag)} onChange={() => toggle(tag)} />
+            {allergenChip(tag)}
           </label>
         ))}
       </div>

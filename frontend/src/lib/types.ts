@@ -80,4 +80,10 @@ export type Profile = {
   budget: number;
 };
 
+export type CatalogSummary = {
+  dish_count: number;
+  restaurant_count: number;
+  samples: { name: string; price: number; restaurant: string; city: string }[];
+};
+
 export type ProfileUpdateResult = Profile & { removed_from_cart: string[] };

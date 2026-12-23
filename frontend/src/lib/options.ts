@@ -17,6 +17,12 @@ export function allergenLabel(tag: string): string {
   return tag.replace(/_/g, " ");
 }
 
+/** "Tree nut": the same words, as a button's label. */
+export function allergenChip(tag: string): string {
+  const words = allergenLabel(tag);
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 export function dietLabel(diet: string): string {
   return DIETS.find((d) => d.value === diet)?.label ?? diet;
 }
