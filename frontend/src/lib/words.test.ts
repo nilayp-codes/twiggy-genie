@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { changedFields, type ProfileFields } from "./profileChanges";
-import { describeStep, traceHeadline } from "./words";
+import { describeStep, inRupees, traceHeadline } from "./words";
 
 describe("the trace in plain words", () => {
   it("names what happened and the result", () => {
@@ -20,6 +20,21 @@ describe("the trace in plain words", () => {
   it("sums the time", () => {
     const step = { name: "view_cart", args: {}, status: "ok" as const };
     expect(traceHeadline([{ ...step, ms: 700 }, { ...step, ms: 800 }])).toBe("2 steps · 1.5 s");
+  });
+});
+
+describe("inRupees", () => {
+  it.each([
+    ["Rs 341", "₹341"],
+    ["Rs. 341 and rs.99", "₹341 and ₹99"],
+    ["a total of Rs2,000.", "a total of ₹2,000."],
+    ["Rs 343, over your Rs 300 budget", "₹343, over your ₹300 budget"],
+  ])("shows %s as %s", (from, to) => {
+    expect(inRupees(from)).toBe(to);
+  });
+
+  it.each(["₹341", "open for 2 hrs 30 min", "Mrs 2 Idli", "Rs without a number", "curs. 5"])("leaves %s alone", (text) => {
+    expect(inRupees(text)).toBe(text);
   });
 });
 

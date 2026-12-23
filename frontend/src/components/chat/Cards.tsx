@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 
 import { api } from "@/lib/api";
 import type { CartItem, Order, PreviewCardData } from "@/lib/types";
-import { rupees } from "@/lib/words";
+import { inRupees, rupees } from "@/lib/words";
 
 export function ItemList({ items }: { items: CartItem[] }) {
   return (
@@ -51,7 +51,7 @@ export function PreviewCard({ data, open, onYes, onChange }: PreviewProps) {
         <Totals total={preview.total} eta={preview.eta_min} address={preview.delivery_address} />
         {warnings.length > 0 && (
           <ul className="notice mt-3 space-y-1">
-            {warnings.map((warning) => <li key={warning}><strong>Heads up:</strong> {warning}</li>)}
+            {warnings.map((warning) => <li key={warning}><strong>Heads up:</strong> {inRupees(warning)}</li>)}
           </ul>
         )}
         {preview.needs_high_value_confirmation && (

@@ -2,7 +2,7 @@
 
 import { CheckIcon, ChevronIcon, CrossIcon } from "@/components/icons";
 import type { Step } from "@/lib/chatState";
-import { describeStep, duration, traceHeadline } from "@/lib/words";
+import { describeStep, duration, inRupees, traceHeadline } from "@/lib/words";
 
 export function Dots() {
   return (
@@ -25,7 +25,7 @@ function StepLine({ step, detail }: { step: Step; detail: boolean }) {
         {step.ms !== undefined && <span className="ml-2 whitespace-nowrap text-muted">{duration(step.ms)}</span>}
         {detail && (
           <code className="mt-0.5 block font-mono text-xs break-all text-muted">
-            {step.name}({JSON.stringify(step.args)})
+            {step.name}({inRupees(JSON.stringify(step.args))})
           </code>
         )}
       </span>

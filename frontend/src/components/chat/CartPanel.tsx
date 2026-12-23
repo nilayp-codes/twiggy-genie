@@ -2,7 +2,7 @@
 
 import { ItemList } from "@/components/chat/Cards";
 import type { Cart } from "@/lib/types";
-import { rupees } from "@/lib/words";
+import { inRupees, rupees } from "@/lib/words";
 
 export function CartPanel({ cart }: { cart: Cart | null }) {
   if (!cart) return <p className="text-sm text-muted">Loading your cart…</p>;
@@ -20,7 +20,7 @@ export function CartPanel({ cart }: { cart: Cart | null }) {
       {cart.eta_min !== null && <p className="text-sm text-muted">Delivery in about {cart.eta_min} min</p>}
       {cart.warnings.length > 0 && (
         <ul className="notice mt-3 space-y-1">
-          {cart.warnings.map((warning) => <li key={warning}>{warning}</li>)}
+          {cart.warnings.map((warning) => <li key={warning}>{inRupees(warning)}</li>)}
         </ul>
       )}
       <p className="mt-3 text-sm text-muted">To change it, just tell Genie: &ldquo;make it two&rdquo;.</p>

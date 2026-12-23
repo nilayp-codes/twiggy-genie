@@ -6,6 +6,7 @@ import { Dots, Trace } from "@/components/chat/Trace";
 import { LeafMark } from "@/components/icons";
 import { isOpenPreview, type AssistantItem, type ChatState } from "@/lib/chatState";
 import { useSlow } from "@/lib/hooks";
+import { inRupees } from "@/lib/words";
 
 type Actions = { onYes: () => void; onChange: () => void };
 
@@ -33,7 +34,7 @@ function Reply({ item, open, waking, onYes, onChange }: ReplyProps) {
           </p>
         )}
         {item.preview && <PreviewCard data={item.preview} open={open} onYes={onYes} onChange={onChange} />}
-        {item.problem && <p className="notice" role="alert">{item.problem}</p>}
+        {item.problem && <p className="notice" role="alert">{inRupees(item.problem)}</p>}
       </div>
     </article>
   );
@@ -62,7 +63,7 @@ export function MessageList({ state, onYes, onChange }: Actions & { state: ChatS
       )}
       {/* Screen readers hear a reply once, when it is complete, not piece by piece. */}
       <p role="status" className="sr-only">
-        {state.phase === "idle" && last?.kind === "assistant" ? last.text : ""}
+        {state.phase === "idle" && last?.kind === "assistant" ? inRupees(last.text) : ""}
       </p>
     </div>
   );

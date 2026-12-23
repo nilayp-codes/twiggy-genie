@@ -34,11 +34,16 @@ const REASONS: Record<string, string> = {
   CONFIRMATION_USED: "it was already placed",
 };
 
+/** The model and some server text write "Rs 341"; on screen it is always "₹341". For display only:
+    nothing sent or stored changes. */
+export function inRupees(text: string): string {
+  return text.replace(/\bRs\.?[ \u00a0]*(?=\d)/gi, "₹");
+}
+
 /** The server's short result ("6 matches", "Rs 343, 1 items") made readable. */
 function result(summary: string): string {
-  return summary
+  return inRupees(summary)
     .replace(/^0 matches$/, "no matches")
-    .replace(/\bRs (\d+)/, "₹$1")
     .replace(/^1 matches$/, "1 match")
     .replace(/\b1 items$/, "1 item")
     .replace(/^1 dishes$/, "1 dish");

@@ -16,6 +16,7 @@ import { Modal } from "@/components/Modal";
 import { useSignedIn, useSlow, useStickToBottom } from "@/lib/hooks";
 import { useChat } from "@/lib/useChat";
 import type { Cart } from "@/lib/types";
+import { inRupees } from "@/lib/words";
 
 function CartOnPhone({ cart }: { cart: Cart | null }) {
   const [open, setOpen] = useState(false);
@@ -63,7 +64,7 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
       </div>
       <div className="px-3 pt-1 pb-2 sm:px-6">
         <div className="mx-auto max-w-2xl">
-          {state.notice && <p role="alert" className="notice mb-2">{state.notice}</p>}
+          {state.notice && <p role="alert" className="notice mb-2">{inRupees(state.notice)}</p>}
           <Composer value={chat.draft} onChange={chat.setDraft} onSend={() => submit(chat.draft)}
             busy={busy} profile={chat.profile} inputRef={input} />
         </div>
