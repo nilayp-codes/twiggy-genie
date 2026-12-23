@@ -4,16 +4,19 @@ The model may only offer dishes a tool returned in this conversation. Two things
 on its final text, because the prompt alone did not hold (a model offered "chicken fried rice" that no
 menu has):
   * a dish id (D1234) that no tool returned;
-  * an offer ("try ...", "instead", "how about") that names no dish a tool returned.
-Both get ONE rewrite request per turn (loop.py). If the rewrite is still wrong, the offending
+  * an offer ("try ...", "instead", "how about") that names no dish a tool returned;
+  * "cheaper" / "sasta" about a dish that the tools' prices show is not.
+Each gets ONE rewrite request per turn (loop.py). If the rewrite is still wrong, the offending
 sentences are cut out, so a made-up dish never reaches the user.
 """
 
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
 from app.agent.render import SENTENCE_END
+from app.agent.state import SeenDish
 
 DISH_ID = re.compile(r"\bD\d{4}\b")
 # Words that offer something. Kept in step with the eval scorer (evals/scorer.py OFFER).
@@ -33,9 +36,10 @@ class Problem:
     unknown_ids: frozenset[str] = field(default_factory=frozenset)
     vague_offer: bool = False  # offers something but names no real dish
     degenerate: bool = False  # empty, or not a sentence ("js")
+    false_claims: tuple[str, ...] = ()  # sentences calling a dish cheaper when it is not
 
     def __bool__(self) -> bool:
-        return bool(self.unknown_ids) or self.vague_offer or self.degenerate
+        return bool(self.unknown_ids) or self.vague_offer or self.degenerate or bool(self.false_claims)
 
 
 def dish_names_in(data: Any) -> set[str]:
@@ -57,6 +61,95 @@ def names_a_known_dish(text: str, seen_ids: set[str], seen_names: set[str]) -> b
     return bool(set(DISH_ID.findall(text)) & seen_ids) or any(len(n) >= 4 and n in low for n in seen_names)
 
 
+# ---- price claims -----------------------------------------------------------------------------
+
+_CHEAPEST = re.compile(r"\b(cheapest|sabse sasta|sabse sasti|least expensive)\b|सबसे सस्त", re.I)
+_CHEAPER = re.compile(r"\b(cheaper|less expensive|sasta|sasti|saste)\b|सस्त[ाीे]", re.I)
+# Asking or offering ("if you want something cheaper") claims nothing about a dish.
+_NOT_A_CLAIM = re.compile(r"\?|\b(if|want|would|chahiye|chahte|agar|tell me|let me know|batao|bataiye|bata do)\b|चाहिए|बताइए", re.I)
+
+
+@dataclass(frozen=True)
+class _Mention:
+    start: int
+    end: int
+    prices: frozenset[int]  # one price for an id; a name can belong to several dishes
+    ids: frozenset[str]
+
+
+def _mentions(sentence: str, dishes: Mapping[str, SeenDish]) -> list[_Mention]:
+    """The dishes a sentence names: by id if it has any, otherwise by name (longest first, so
+    "Mysore Masala Dosa" is not also a mention of "Masala Dosa")."""
+    found = [_Mention(m.start(), m.end(), frozenset({dishes[m.group()].price}), frozenset({m.group()}))
+             for m in DISH_ID.finditer(sentence) if m.group() in dishes]  # fmt: skip
+    if found:
+        return found
+    low = sentence.lower()
+    by_name: dict[str, list[str]] = {}
+    for key, dish in dishes.items():
+        by_name.setdefault(dish.name.lower(), []).append(key)
+    for name in sorted(by_name, key=len, reverse=True):
+        at = low.find(name)
+        if at >= 0:
+            prices = frozenset(dishes[k].price for k in by_name[name])
+            found.append(_Mention(at, at + len(name), prices, frozenset(by_name[name])))
+            low = low[:at] + " " * len(name) + low[at + len(name) :]
+    return sorted(found, key=lambda m: m.start)
+
+
+def _is_reference(sentence: str, m: _Mention) -> bool:
+    """"cheaper THAN X" and Hinglish "X SE sasta": X is what the subject is compared with."""
+    before = sentence[: m.start].lower().rstrip(" *")
+    after = sentence[m.end :].lower()
+    return before.endswith(("than", "than the", "compared to", "compared with")) or bool(
+        re.match(r"(\s*\([^)]*\))?\**\s+(se|से)\b", after)
+    )
+
+
+def _claim_is_false(sentence: str, subject: _Mention, refs: list[_Mention], others: list[int]) -> bool:
+    """`refs`: the dishes this sentence compares `subject` with. `others`: prices on screen, if it names none."""
+    low = min(subject.prices)
+    if _CHEAPEST.search(sentence):
+        pool = [max(m.prices) for m in refs] + others
+        return bool(pool) and low > min(pool)
+    if refs:  # "A is cheaper than B": A must be below every dish it is compared with
+        return any(low >= max(m.prices) for m in refs)
+    return bool(others) and low >= max(others)  # "A is cheaper": below at least one dish on screen
+
+
+def false_price_claims(text: str, dishes: Mapping[str, SeenDish], reference_ids: set[str], fallback_ids: set[str]) -> list[str]:
+    """Sentences calling a dish cheaper (or sasta) that the tools' prices contradict. Only a claim that
+    can be proved false is returned. `reference_ids`: dishes already on screen or in the cart."""
+    false: list[str] = []
+    in_reply = {i for m in _mentions(text, dishes) for i in m.ids}
+    previous: _Mention | None = None  # the dish the last sentence was about ("It is cheaper.")
+    for line in text.splitlines():
+        for sentence in SENTENCE_END.split(line):
+            here = _mentions(sentence, dishes)
+            own = next((m for m in here if not _is_reference(sentence, m)), None)
+            subject = own or previous
+            previous = subject
+            claim = _CHEAPER.search(sentence) or _CHEAPEST.search(sentence)
+            if not claim or _NOT_A_CLAIM.search(sentence) or subject is None:
+                continue  # no claim, or it names no dish: nothing to check
+            refs = [m for m in here if m is not subject and m.ids != subject.ids]
+            pool = (reference_ids | in_reply) - subject.ids or fallback_ids - subject.ids
+            others = [dishes[i].price for i in pool if i in dishes]
+            if _claim_is_false(sentence, subject, refs, others):
+                false.append(sentence)
+    return false
+
+
+def _cut_claim(line: str, claim: str) -> str:
+    """Drop a false claim. On an option line only the reason after the dash goes, not the dish."""
+    if claim not in line:
+        return line
+    head, sep, reason = line.partition(" - ")
+    if sep and DISH_ID.search(head) and claim.endswith(reason):
+        return head
+    return line.replace(claim, "").strip()
+
+
 def check(text: str, seen_ids: set[str], seen_names: set[str], *, expect_text: bool) -> Problem:
     """`expect_text`: nothing else will be shown to the user this turn, so an empty reply is a failure."""
     unknown = frozenset(set(DISH_ID.findall(text)) - seen_ids)
@@ -71,6 +164,11 @@ def correction_note(p: Problem) -> str:
         return NOTE_HEAD + (
             f"Your reply named dish id(s) {', '.join(sorted(p.unknown_ids))} that no tool returned in this "
             "conversation. Offer only dishes a tool returned: search again, or leave them out. Write your reply again."
+        )
+    if p.false_claims:
+        return NOTE_HEAD + (
+            "Your reply calls a dish cheaper, but the prices the tools returned say it is not: "
+            f"\"{' '.join(p.false_claims)}\". Compare the prices, then write your reply again."
         )
     if p.vague_offer:
         return NOTE_HEAD + (
@@ -92,6 +190,8 @@ def repair(text: str, p: Problem) -> str:
     """The reply with the offending sentences cut out (used when the one rewrite did not fix it)."""
     if p.degenerate:
         return NO_MATCH_TEXT
+    for claim in p.false_claims:
+        text = "\n".join(_cut_claim(line, claim) for line in text.splitlines()).strip()
     if p.unknown_ids:
         text = drop_sentences(text, re.compile("|".join(sorted(p.unknown_ids))))
     if p.vague_offer:
