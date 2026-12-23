@@ -253,19 +253,28 @@ _NARROW = {
     "hi": {"price": "बजट", "time": "डिलीवरी का समय", "spice": "तीखापन"},
 }
 _COUNT = {
-    "en": "Top {k} of {n} matching dishes. Tell me {how} to narrow it down.",
-    "hinglish": "{n} matching dishes mein se top {k}. List chhoti karne ke liye {how} bataiye.",
-    "hi": "{n} मिलती-जुलती डिश में से टॉप {k}। सूची छोटी करने के लिए {how} बताइए।",
+    "en": "Top {k} of {n} matching dishes.",
+    "hinglish": "{n} matching dishes mein se top {k}.",
+    "hi": "{n} मिलती-जुलती डिश में से टॉप {k}।",
+}
+_HOW_TO_NARROW = {
+    "en": " Tell me {how} to narrow it down.",
+    "hinglish": " List chhoti karne ke liye {how} bataiye.",
+    "hi": " सूची छोटी करने के लिए {how} बताइए।",
 }
 
 
-def count_line(listed: list[str], searches: list[tuple[set[str], int]], st: ConversationState, lang: Lang) -> str | None:
-    """"Top 3 of 53", when the latest search that returned all the listed dishes matched more than are shown."""
+def count_line(
+    listed: list[str], searches: list[tuple[set[str], int]], st: ConversationState, lang: Lang, *, offer_narrowing: bool = True
+) -> str | None:
+    """"Top 3 of 53", when the latest search that returned all the listed dishes matched more than are shown.
+    `offer_narrowing` is off when code already asks a question: one question at a time."""
     total = next((n for ids, n in reversed(searches) if set(listed) <= ids), 0)
     if not listed or total <= len(listed):
         return None
     how = "price" if st.limits.max_price is None else "time" if st.limits.max_eta_min is None else "spice"
-    return _COUNT[lang].format(k=len(listed), n=total, how=_NARROW[lang][how])
+    line = _COUNT[lang].format(k=len(listed), n=total)
+    return line + _HOW_TO_NARROW[lang].format(how=_NARROW[lang][how]) if offer_narrowing else line
 
 
 def drop_own_count(text: str, *, code_counts: bool) -> str:

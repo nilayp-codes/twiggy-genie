@@ -190,6 +190,50 @@ async def test_no_question_for_looking_or_when_one_is_already_there(message: str
     assert "Which one should I order" not in result.text and "Kaunsa order" not in result.text
 
 
+async def test_with_the_order_question_the_count_line_asks_nothing() -> None:
+    result = await rig_with("- D2118").say("order biryani")
+    assert "Top 1 of 53 matching dishes.\n\nWhich one should I order?" in result.text and "narrow" not in result.text
+
+
+def _no_chinese(hidden: int = 0) -> ToolResult:
+    return ToolResult.success({"total_matches": 0, "total_dishes": 0, "restaurants": [], "hidden_count": hidden})
+
+
+def _chinese_rig(reply: str, *, hidden: int = 0, **args: Any) -> Rig:
+    rig = Rig(
+        call(("search_restaurants", {"cuisine": "chinese", **args})), call(("search_restaurants", {"limit": 3})), say(reply)
+    )
+    rig.shop.force["search_restaurants"] = _no_chinese(hidden)
+    inner = rig.shop.call_tool
+
+    async def then_biryani(name: str, arguments: dict[str, Any]) -> ToolResult:
+        if name == "search_restaurants" and "cuisine" not in arguments:
+            return biryani_search()
+        return await inner(name, arguments)
+
+    rig.shop.call_tool = then_biryani  # type: ignore[method-assign]
+    return rig
+
+
+async def test_a_cuisine_the_city_lacks_is_said_when_the_model_only_offers_others() -> None:
+    result = await _chinese_rig("Here are some options instead:\n- D2118").say("chinese food please")
+    assert result.text.startswith("I found no Chinese food in Bengaluru.\nHere are some options instead:")
+
+
+@pytest.mark.parametrize(
+    "reply, message, hidden, args",
+    [
+        ("No Chinese here.\n- D2118", "chinese food please", 0, {}),  # the model already says it
+        ("- D2118", "something tasty", 0, {}),  # the user never named it
+        ("- D2118", "chinese food please", 12, {}),  # it exists, but not for this user
+        ("- D2118", "chinese food under 100", 0, {"max_price": 100}),  # the price may be why
+    ],
+)
+async def test_nothing_is_claimed_when_the_city_may_have_it(reply: str, message: str, hidden: int, args: dict[str, Any]) -> None:
+    result = await _chinese_rig(reply, hidden=hidden, **args).say(message)
+    assert "I found no Chinese food" not in result.text
+
+
 # ---- lists the model writes in another shape ---------------------------------------------------
 
 TABLE = """Here they are:

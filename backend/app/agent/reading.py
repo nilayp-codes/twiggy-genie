@@ -107,6 +107,14 @@ def wants_order(text: str) -> bool:
     return bool(_ORDER.search(text))
 
 
+_NOT = re.compile(r"\b(no|not|none|nothing|nahi|nahin|cannot|unavailable)\b|n't\b|नहीं", re.I)
+
+
+def says_not(text: str) -> bool:
+    """Does a reply already say that something is missing?"""
+    return bool(_NOT.search(text))
+
+
 _ALLERGENS = re.compile(r"allerg|\bcontains?\b|peanut|\bnuts?\b|dairy|gluten|\bsoy\b|shellfish|एलर्जी", re.I)
 
 

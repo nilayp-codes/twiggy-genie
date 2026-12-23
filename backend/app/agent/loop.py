@@ -95,6 +95,8 @@ class _Turn:
     cancelled_order_id: str | None = None
     # Read from the user's message by code (reading.py).
     lang: reading.Lang = "en"
+    said: str = ""  # the user's message, lower-cased
+    not_found: str | None = None  # a cuisine the user named that this city does not have
     language_note: str | None = None
     show_only: bool = False
     choice: bool = False
@@ -110,7 +112,7 @@ def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
     """`kept`: the conversation's language, used when this message has none of its own."""
     own = reading.detect_language(text)
     return _Turn(
-        emit=emit, lang=own or kept, language_note=reading.language_note(own or kept), show_only=reading.is_show_only(text),
+        emit=emit, said=text.lower(), lang=own or kept, language_note=reading.language_note(own or kept), show_only=reading.is_show_only(text),
         choice=reading.is_choice(text), allergens_asked=reading.asks_allergens(text), details_asked=reading.asks_details(text),
         wants_order=reading.wants_order(text),
     )  # fmt: skip
@@ -242,6 +244,7 @@ class Genie:
             st.cart_ids = [str(i["dish_id"]) for i in res.data.get("items", [])]
         if name == "search_restaurants":
             _remember_limits(st, ctx, args)
+            ctx.not_found = ctx.not_found or _missing_cuisine(st, ctx, args, res.data)
         if name in ("search_restaurants", "get_menu"):
             ctx.searches.append(listing.matched(res.data))
             return json.dumps(listing.for_model(res.data), ensure_ascii=False)
@@ -401,11 +404,14 @@ class Genie:
         if code_asks:
             # The code's question must be the only one on screen, or a "yes" could answer the model's (D-25).
             return render.strip_questions(text)
-        count = listing.count_line(listed, ctx.searches, st, ctx.lang)
-        text = listing.drop_own_count(text, code_counts=count is not None)
         # "Order 10 biryanis" answered by a bare list leaves the user with nothing to reply to.
         asks = ctx.wants_order and bool(listed) and not any(render.is_question(s) for s in render.SENTENCE_END.split(text))
         which = render.say("which_one", ctx.lang) if asks else None
+        count = listing.count_line(listed, ctx.searches, st, ctx.lang, offer_narrowing=not asks)
+        text = listing.drop_own_count(text, code_counts=count is not None)
+        if listed and ctx.not_found and st.profile and not reading.says_not(text):
+            none = render.say("none_found", ctx.lang, what=ctx.not_found, city=st.profile.city)
+            text = f"{none}\n{text}"
         # The count is not in the history: a model that sees it there writes its own copy of it.
         return "\n\n".join(part for part in (text, None if for_history else count, which) if part)
 
@@ -491,6 +497,18 @@ def _remember_limits(st: ConversationState, ctx: _Turn, args: dict[str, Any]) ->
         value = args.get(key)
         if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0:
             setattr(st.limits, key, int(value))
+
+
+def _missing_cuisine(st: ConversationState, ctx: _Turn, args: dict[str, Any], data: dict[str, Any]) -> str | None:
+    """The cuisine, when a search on nothing but a cuisine the user typed found no dish and hid none:
+    the city does not have it. Any other filter could be why it is empty, so then nothing is claimed."""
+    cuisine = str(args.get("cuisine") or "")
+    filters = {k for k, v in args.items() if v not in (None, False, "")} - {"cuisine", "limit"}
+    if st.profile and st.profile.diet in ("veg", "jain"):
+        filters -= {"veg_only"}
+    named = cuisine.lower() in ctx.said and cuisine.lower() not in ("jain", "veg", "vegetarian")
+    empty = data.get("total_matches") == 0 and data.get("hidden_count") == 0
+    return cuisine.title() if cuisine and named and empty and not filters else None
 
 
 def _forget_preview(st: ConversationState, ctx: _Turn) -> None:
