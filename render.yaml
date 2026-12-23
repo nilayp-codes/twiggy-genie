@@ -15,16 +15,15 @@ services:
         sync: false
       - key: GEMINI_API_KEY
         sync: false
-      - key: OPENROUTER_API_KEY
-        sync: false
       # Set to the Render URL (https://<name>.onrender.com) after the first deploy, then redeploy.
       - key: PUBLIC_BASE_URL
         sync: false
       - key: ALLOWED_ORIGINS
         value: http://localhost:3000
+      # The live site uses only the free Gemini key (D-29): no OpenRouter here, ever.
       - key: LLM_PRIMARY
         value: gemini/gemini-3.5-flash-lite
       - key: LLM_FALLBACK
-        value: openrouter/anthropic/claude-haiku-5.5
+        value: gemini/gemini-3.1-flash-lite
       - key: SIM_SPEED
         value: "10"
