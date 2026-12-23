@@ -22,6 +22,8 @@ from mcp.client.streamable_http import streamable_http_client
 
 _MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 _failed = 0
+WEB_ORIGIN = "https://trytwiggygenie.vercel.app"  # the live frontend's main link
+OTHER_ORIGIN = "https://example.com"  # any site that is not ours
 
 
 def report(ok: bool, label: str, detail: str = "") -> None:
@@ -56,6 +58,21 @@ def get_token(http: httpx2.Client, base: str) -> str | None:
     token = r.json().get("token") if r.status_code == 200 else None
     report(isinstance(token, str), "POST /api/eval/token (lenient input) -> 200 + token", f"{r.status_code}")
     return token if isinstance(token, str) else None
+
+
+def check_cors(http: httpx2.Client, base: str) -> None:
+    """The preflight a browser sends before POST /api/chat: our frontend may call, another site may not."""
+    for origin, allowed in ((WEB_ORIGIN, True), (OTHER_ORIGIN, False)):
+        asked = {"Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type"}
+        r = http.options(f"{base}/api/chat", headers={"Origin": origin, **asked})
+        granted = r.headers.get("access-control-allow-origin")
+        if allowed:
+            headers = r.headers.get("access-control-allow-headers", "").lower()
+            ok = r.status_code == 200 and granted == origin and "authorization" in headers
+        else:
+            ok = r.status_code >= 400 and granted is None
+        verdict = "accepted" if allowed else "refused"
+        report(ok, f"CORS preflight from {origin} -> {verdict}", f"{r.status_code} allow-origin={granted}")
 
 
 def check_mcp_no_token(http: httpx2.Client, base: str) -> None:
@@ -286,6 +303,7 @@ def main() -> int:
     base = sys.argv[1].rstrip("/")
     with httpx2.Client(timeout=90.0) as http:  # generous: a free Render service can take ~50s to wake
         check_health(http, base)
+        check_cors(http, base)
         token = get_token(http, base)
         check_mcp_no_token(http, base)
         if token:
