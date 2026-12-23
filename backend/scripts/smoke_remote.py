@@ -2,13 +2,17 @@
 
 Usage: uv run python scripts/smoke_remote.py <BASE_URL>
 Prints PASS/FAIL per check and exits 1 if any check fails.
+
+The web checks sign up a throwaway account and place one order through the chat, which makes a few
+real model calls on the server (about 4).
 """
 
 import asyncio
 import json
+import secrets
 import sys
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -174,6 +178,95 @@ async def check_mcp(base: str, token: str) -> None:
         report(False, "MCP checks", repr(e))
 
 
+# ---- the web API: account, profile, chat ----------------------------------------------------------
+
+Events = list[tuple[str, dict[str, Any]]]
+
+
+def chat_turn(
+    http: httpx2.Client, base: str, auth: dict[str, str], message: str, cid: str | None = None,
+    then: Callable[[str], None] | None = None,
+) -> Events:  # fmt: skip
+    """Send one message and read the SSE stream. `then(conversation_id)` runs the moment the final event
+    has been read, while this stream is still open: the next message must be accepted right away."""
+    body = {"message": message, **({"conversation_id": cid} if cid else {})}
+    events: Events = []
+    started, first, name = time.monotonic(), 0.0, ""
+    with http.stream("POST", f"{base}/api/chat", json=body, headers=auth) as r:
+        if r.status_code != 200:
+            r.read()
+            report(False, f"POST /api/chat {message!r} -> 200", f"{r.status_code} {r.text[:200]}")
+            return events
+        for line in r.iter_lines():
+            first = first or time.monotonic() - started
+            if line.startswith("event: "):
+                name = line[len("event: ") :]
+            elif line.startswith("data: "):
+                events.append((name, json.loads(line[len("data: ") :])))
+                if name in ("done", "error"):
+                    print(f"INFO  chat {message!r}: first event {first:.2f}s, total {time.monotonic() - started:.2f}s")
+                    if then:
+                        then(str(events[0][1]["conversation_id"]))
+    return events
+
+
+def of(events: Events, name: str) -> list[dict[str, Any]]:
+    return [data for event, data in events if event == name]
+
+
+def check_account(http: httpx2.Client, base: str) -> dict[str, str] | None:
+    """Signup, login, profile read and edit. Returns the auth header of the new account."""
+    email, password = f"smoke-{secrets.token_hex(8)}@example.com", secrets.token_urlsafe(18)
+    signup = {"email": email, "password": password, "diet": "veg", "allergens": ["peanut"], "city": "Bengaluru"}
+    r = http.post(f"{base}/api/auth/signup", json=signup)
+    report(r.status_code == 201 and bool(r.json().get("token")), "POST /api/auth/signup -> 201 + token", f"{r.status_code}")
+    r = http.post(f"{base}/api/auth/login", json={"email": email, "password": password})
+    token = r.json().get("token") if r.status_code == 200 else None
+    report(bool(token), "POST /api/auth/login -> 200 + token", f"{r.status_code}")
+    wrong = http.post(f"{base}/api/auth/login", json={"email": email, "password": password + "x"})
+    report(wrong.status_code == 401, "login with a wrong password -> 401", f"{wrong.status_code}")
+    if not token:
+        return None
+    auth = {"Authorization": f"Bearer {token}"}
+    p = http.get(f"{base}/api/profile", headers=auth).json()
+    ok = (p.get("diet"), p.get("allergens"), p.get("city")) == ("veg", ["peanut"], "Bengaluru")
+    report(ok, "GET /api/profile -> what was signed up", f"{p.get('diet')} {p.get('allergens')} {p.get('city')}")
+    p = http.put(f"{base}/api/profile", headers=auth, json={"budget": 800}).json()
+    report(p.get("budget") == 800 and p.get("allergens") == ["peanut"], "PUT /api/profile changes only the budget", str(p.get("budget")))
+    return auth
+
+
+def check_chat(http: httpx2.Client, base: str, auth: dict[str, str]) -> None:
+    """One order through the chat, with "yes" sent the moment the first reply is done, then a reload."""
+    second: Events = []
+    asked = "Order me one Mysore Masala Dosa."
+    first = chat_turn(http, base, auth, asked, then=lambda cid: second.extend(chat_turn(http, base, auth, "yes", cid)))
+    preview = of(first, "preview")
+    report(bool(preview) and bool(of(first, "done")), "chat: an order request ends with a preview", str(of(first, "done") or of(first, "error")))
+    if preview:
+        report("confirmation_id" not in json.dumps(first), "chat: no confirmation id in the stream")
+    order = of(second, "order")
+    report(bool(order) and order[0]["order"]["status"] == "PLACED", "chat: an immediate 'yes' is accepted and PLACED", str(of(second, "done") or of(second, "error")))
+    if not first:
+        return
+    cid = first[0][1]["conversation_id"]
+    r = http.get(f"{base}/api/conversations/{cid}", headers=auth)
+    body = r.json() if r.status_code == 200 else {}
+    roles = [m["role"] for m in body.get("messages", [])]
+    report(roles == ["user", "assistant", "user", "assistant"] and body.get("busy") is False, "reload shows both turns, not busy", f"{r.status_code} {roles}")
+    placed = http.get(f"{base}/api/orders", headers=auth).json()
+    report(len(placed) == 1, "GET /api/orders -> exactly one order", str(len(placed)))
+
+
+def check_web(http: httpx2.Client, base: str) -> None:
+    try:
+        auth = check_account(http, base)
+        if auth:
+            check_chat(http, base, auth)
+    except Exception as e:  # a failed check, not a crash
+        report(False, "web checks", repr(e))
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__)
@@ -186,6 +279,7 @@ def main() -> int:
         if token:
             check_legacy_initialize(http, base, token)
             asyncio.run(check_mcp(base, token))
+        check_web(http, base)
     print(f"\n{'ALL PASSED' if _failed == 0 else f'{_failed} CHECK(S) FAILED'}")
     return 1 if _failed else 0
 
