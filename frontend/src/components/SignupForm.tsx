@@ -90,7 +90,7 @@ export function SignupForm() {
 
   if (done) {
     return (
-      <FormShell title="Create your account" intro="Done.">
+      <FormShell title={values.name.trim() ? `Welcome, ${values.name.trim()}` : "Welcome"} intro="Your account is saved.">
         <MenuReady summary={summary} />
       </FormShell>
     );
@@ -103,7 +103,7 @@ export function SignupForm() {
       <form ref={form} onSubmit={onSubmit} onKeyDown={enterContinues} noValidate className="card mt-3 overflow-hidden p-5">
         {/* a new key per step, so each one slides in; going back it comes from the other side */}
         <div key={step} className={`space-y-4 ${backwards ? "from-left" : "from-right"}`}>
-          <h2 ref={heading} tabIndex={-1} className="rounded-sm text-xl font-bold text-leaf-deep">{title}</h2>
+          <h2 ref={heading} tabIndex={-1} className="text-xl font-bold text-leaf-deep focus-visible:shadow-none focus-visible:outline-none">{title}</h2>
           <StepFields step={step} value={values} onChange={change} errors={errors} />
         </div>
         {/* outside the keyed box, so the number runs on from where it was instead of starting at 0 */}

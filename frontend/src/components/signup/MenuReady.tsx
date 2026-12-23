@@ -16,7 +16,7 @@ export function MenuReady({ summary }: { summary: Summary | null }) {
       <span className="pop grid size-14 place-items-center rounded-full bg-turmeric">
         <CheckIcon className="size-8" />
       </span>
-      <h2 ref={heading} tabIndex={-1} className="text-2xl font-bold text-leaf-deep">Your menu is ready</h2>
+      <h2 ref={heading} tabIndex={-1} className="text-2xl font-bold text-leaf-deep focus-visible:shadow-none focus-visible:outline-none">Your menu is ready</h2>
       {summary && <p>{summarySentence(summary)}</p>}
       <Link href="/chat" className="text-link inline-flex min-h-11 items-center">Open the chat</Link>
     </section>
