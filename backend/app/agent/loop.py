@@ -108,7 +108,7 @@ def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
     """`kept`: the conversation's language, used when this message has none of its own."""
     own = reading.detect_language(text)
     return _Turn(
-        emit=emit, lang=own or kept, language_note=None if own else reading.language_note(kept), show_only=reading.is_show_only(text),
+        emit=emit, lang=own or kept, language_note=reading.language_note(own or kept), show_only=reading.is_show_only(text),
         choice=reading.is_choice(text), allergens_asked=reading.asks_allergens(text),
     )  # fmt: skip
 
@@ -379,7 +379,7 @@ class Genie:
         pv = st.pending_preview
         preview_asked = pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)
         cancel_asked = st.pending_cancel is not None and st.pending_cancel.asked_turn == st.turn and bool(ctx.cancel_text)
-        words = self._tidy(st, ctx, model_text, preview_asked=preview_asked, code_asks=preview_asked or cancel_asked)
+        words = self._tidy(st, ctx, model_text, preview_asked=preview_asked, code_asks=preview_asked or cancel_asked, for_history=for_history)
         parts = [words.strip()] if words.strip() else []
         if preview_asked:
             parts.append(PREVIEW_MARKER if for_history else str(ctx.preview_text))
@@ -387,7 +387,7 @@ class Genie:
             parts.append(CANCEL_MARKER if for_history else str(ctx.cancel_text))
         return "\n\n".join(parts)
 
-    def _tidy(self, st: ConversationState, ctx: _Turn, text: str, *, preview_asked: bool, code_asks: bool) -> str:
+    def _tidy(self, st: ConversationState, ctx: _Turn, text: str, *, preview_asked: bool, code_asks: bool, for_history: bool) -> str:
         """The model's words made true to the tools: option lines and the match count written by code,
         nothing repeated that the preview card already says."""
         if preview_asked and ctx.choice:
@@ -399,7 +399,9 @@ class Genie:
             # The code's question must be the only one on screen, or a "yes" could answer the model's (D-25).
             return render.strip_questions(text)
         count = listing.count_line(listed, ctx.searches, st, ctx.lang)
-        return "\n\n".join(part for part in (listing.drop_own_count(text), count) if part)
+        text = listing.drop_own_count(text, code_counts=count is not None)
+        # Not in the history: a model that sees the count line there writes its own copy of it.
+        return "\n\n".join(part for part in (text, None if for_history else count) if part)
 
     def _audit(self, st: ConversationState, ctx: _Turn, text: str) -> grounding.Problem:
         """Is the model's final text grounded in what the tools returned? (an empty reply is fine when the code adds a question)"""

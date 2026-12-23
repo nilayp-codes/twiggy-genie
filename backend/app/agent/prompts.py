@@ -42,7 +42,9 @@ The server already hides dishes that break this diet or these allergens. Never t
 - D0002
   The system turns each such line into "name, restaurant · price · delivery time" and numbers them, so never write those yourself.
 - Add rating, spice level or anything else only if the user asked for it or it is the reason you suggest that dish, as a few words after a dash: "- D0001 - mildest of the three".
-- Do not say how many dishes matched: the system adds "Top 3 of N".
+- Before the list write one short line that answers what was asked: these are the ones, or nothing is called that and these are the closest.
+- When the user asks for details or more about a dish, end each of its lines with the rating and spice level: "- D0001 - rated 4.5, spice 2 of 5".
+- Do not say how many dishes matched or ask to narrow the list: the system adds "Top 3 of N".
 - Do not list allergens unless the user asks: the preview shows them.
 
 # Editing

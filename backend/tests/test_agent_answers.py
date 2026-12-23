@@ -452,14 +452,27 @@ async def test_an_english_sentence_switches_back_to_english() -> None:
     assert (await rig.say("yes")).text.startswith("Order placed.")
 
 
-async def test_the_model_is_told_the_language_of_a_message_that_has_none() -> None:
+async def test_the_model_is_told_the_language_except_for_english() -> None:
     rig = Rig(say("Kuch aur?"), say("Theek hai."), say("Sure."))
     system = lambda i: rig.llm.calls[i]["messages"][0]["content"]  # noqa: E731
     await rig.say("kuch accha batao")
     await rig.say("2")
-    assert "has no language of its own" in system(1) and "Hinglish" in system(1)
+    assert all("writing in Hinglish" in system(i) for i in (0, 1))
     await rig.say("show me something else")
-    assert "has no language of its own" not in system(2)
+    assert "The user is writing in" not in system(2)
+
+
+async def test_the_count_line_is_not_kept_in_the_history_and_a_copy_of_it_is_removed() -> None:
+    copied = "- D2118\n\n53 matching dishes mein se top 3. List chhoti karne ke liye budget bataiye."
+    rig = rig_with(copied)
+    result = await rig.say("biryani dikhao")
+    assert result.text.count("List chhoti karne") == 1 and result.text.count("mein se top") == 1
+    assert "List chhoti" not in rig.state.messages[-1]["content"] and "mein se top" not in rig.state.messages[-1]["content"]
+
+
+def test_a_request_to_narrow_stays_when_code_adds_no_count() -> None:
+    ask = "Tell me a budget to narrow it down."
+    assert listing.drop_own_count(ask, code_counts=False) == ask and listing.drop_own_count(ask, code_counts=True) == ""
 
 
 # ---- 8. asking to see never orders ------------------------------------------------------------

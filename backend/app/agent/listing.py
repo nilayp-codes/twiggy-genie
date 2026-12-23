@@ -237,6 +237,9 @@ _OWN_COUNT = re.compile(
     r"[^.!?\n]*\b(?:(?:top|showing)\s+\d+\s+(?:of|out of)\s+\d+|\d+\s+(?:[a-z]+\s+){0,2}(?:mein|me)\s+se\s+top)[^.!?\n]*[.!?:]?",
     re.I,
 )
+_NARROWING = re.compile(
+    r"[^.!?\n।]*(?:\blist (?:chhoti|choti) karne|\bto narrow (?:it|this|the list)\b|सूची छोटी करने)[^.!?\n।]*[.!?।]?", re.I
+)
 _NARROW = {
     "en": {"price": "a price limit", "time": "a delivery time limit", "spice": "how spicy you want it"},
     "hinglish": {"price": "budget", "time": "delivery time limit", "spice": "spice level"},
@@ -258,9 +261,13 @@ def count_line(listed: list[str], searches: list[tuple[set[str], int]], st: Conv
     return _COUNT[lang].format(k=len(listed), n=total, how=_NARROW[lang][how])
 
 
-def drop_own_count(text: str) -> str:
-    """The model's "Top 5 of 60" goes: the count comes from the tool."""
-    return _OWN_COUNT.sub("", text).strip()
+def drop_own_count(text: str, *, code_counts: bool) -> str:
+    """The model's "Top 5 of 60" goes: the count comes from the tool. When code adds its count line, the
+    model's "tell me a budget to narrow it down" goes too, so it is not said twice."""
+    text = _OWN_COUNT.sub("", text)
+    if code_counts:
+        text = _NARROWING.sub("", text)
+    return re.sub(r"\n\s*\n\s*\n+", "\n\n", text).strip()
 
 
 # ---- ids never reach the screen ---------------------------------------------------------------

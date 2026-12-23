@@ -41,9 +41,9 @@ def detect_language(text: str) -> Lang | None:
 
 
 def language_note(lang: Lang) -> str | None:
-    """For the system prompt, when the latest message has no language of its own."""
+    """For the system prompt. The prompt's general rule was not enough: a Hinglish request got an English intro."""
     name = _LANGUAGE_NAMES.get(lang)
-    return f"The latest message has no language of its own. This conversation is in {name}: reply in it." if name else None
+    return f"The user is writing in {name}. Write your whole reply in it, including any line before a list." if name else None
 
 
 # Asking to see or to be told something.
