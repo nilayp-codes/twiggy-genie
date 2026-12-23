@@ -11,15 +11,16 @@ that it stored itself when a preview was shown (gate.py decides when).
 
 import json
 import logging
+import re
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from app.agent import gate, grounding, history, render
+from app.agent import gate, grounding, history, listing, reading, render
 from app.agent.budget import BudgetExceeded
 from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
 from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
@@ -38,6 +39,10 @@ NO_ANSWER_CODES = frozenset({"TOOL_TIMEOUT", "TOOL_UNAVAILABLE"})
 logger = logging.getLogger(__name__)
 PREVIEW_MARKER = "[The system then showed the user the order preview and asked for their confirmation.]"
 CANCEL_MARKER = "[The system then asked the user to confirm the cancellation.]"
+# Tools that are held back when the user only asked to see dishes ("options dikhao").
+SHOW_BLOCKED = CART_CHANGING | {"preview_order"}
+# The model repeating a budget warning that the preview card already carries.
+BUDGET_TALK = re.compile(r"\bbudget\b|बजट|\b(over|above) your (Rs|₹)", re.I)
 
 
 class ChatModel(Protocol):
@@ -88,6 +93,20 @@ class _Turn:
     cancel_text: str | None = None
     placed_order_id: str | None = None
     cancelled_order_id: str | None = None
+    # Read from the user's message by code (reading.py).
+    lang: reading.Lang = "en"
+    show_only: bool = False
+    choice: bool = False
+    allergens_asked: bool = False
+    searches: list[tuple[set[str], int]] = field(default_factory=list)  # (dish ids returned, dishes matched)
+    budget_on_card: bool = False
+
+
+def _read_message(emit: Emit, text: str) -> _Turn:
+    return _Turn(
+        emit=emit, lang=reading.detect_language(text), show_only=reading.is_show_only(text),
+        choice=reading.is_choice(text), allergens_asked=reading.asks_allergens(text),
+    )  # fmt: skip
 
 
 def summarise(name: str, res: ToolResult) -> str:
@@ -128,7 +147,7 @@ class Genie:
     async def run_turn(self, state: ConversationState, user_text: str, emit: Emit = no_emit) -> TurnResult:
         st = state.model_copy(deep=True)
         st.turn += 1
-        ctx = _Turn(emit=emit)
+        ctx = _read_message(emit, user_text)
         await self._refresh_profile(st)
         decision = gate.decide(st, user_text, self._now())
         if decision.drop_pending:
@@ -144,9 +163,10 @@ class Genie:
         except (LLMUnavailable, LLMRequestError) as exc:
             logger.warning("turn ended, no model: %s", exc)
             text, ended = self._close_failed_turn(st, ctx, render.BUSY_TEXT), "llm_down"
+        card_text = listing.hide_ids(text.replace(ctx.preview_text, ctx.preview_question), st) if ctx.preview_text else None
+        text = listing.hide_ids(text, st)  # ids stay in the history and the trace, never on screen
         await emit(TextOut(text=text))
         await emit(self._done(ended, ctx))
-        card_text = text.replace(ctx.preview_text, ctx.preview_question) if ctx.preview_text else None
         return TurnResult(
             state=st, text=text, ended_by=ended, llm_calls=ctx.llm_calls, tool_calls=ctx.tool_calls,
             placed_order_id=ctx.placed_order_id, cancelled_order_id=ctx.cancelled_order_id, card_text=card_text,
@@ -157,6 +177,8 @@ class Genie:
     async def _model_turn(self, st: ConversationState, ctx: _Turn, user_text: str) -> tuple[str, EndedBy]:
         st.messages.append({"role": "user", "content": user_text})
         tools = tools_for_model(await self._tool_specs())
+        if ctx.show_only:
+            tools = [t for t in tools if t["function"]["name"] not in SHOW_BLOCKED]
         corrected = False  # at most one rewrite request per turn (grounding.py)
         for _ in range(self._max_rounds):
             system = build_system_prompt(st.profile, gate.state_note(st))
@@ -172,9 +194,10 @@ class Genie:
                     continue
                 text = grounding.repair(result.text, problem) if problem else result.text
                 final = self._compose(st, ctx, text)
-                # The history keeps the model's own words plus a marker, not the rendered preview: a model
-                # that sees an old preview in its history copies that block into later replies.
+                # The history keeps the model's words (ids included) plus a marker, not the rendered preview:
+                # a model that sees an old preview in its history copies that block into later replies.
                 st.messages[-1]["content"] = self._compose(st, ctx, text, for_history=True)
+                st.shown_ids = listing.DISH_ID.findall(st.messages[-1]["content"]) or st.shown_ids
                 return final, "answer"
             for call in result.tool_calls:
                 content = await self._run_model_tool(st, ctx, call.name, call.arguments, call.arguments_error)
@@ -190,6 +213,8 @@ class Genie:
                 "TOOL_NOT_AVAILABLE",
                 f"You cannot call {name}. The system places and cancels orders itself after the user says a clear yes.",
             ).text
+        if ctx.show_only and name in SHOW_BLOCKED:
+            return ToolResult.failure("SHOW_ONLY", "The user only asked to see dishes. Change nothing; list what you found.").text
         if name == "request_cancel":
             return await self._request_cancel(st, ctx, args)
         res = await self._call(ctx, name, args)
@@ -201,10 +226,15 @@ class Genie:
             return res.text
         st.seen_dish_ids.update(grounding.DISH_ID.findall(res.text))
         st.seen_dish_names |= grounding.dish_names_in(res.data)
+        listing.remember(st, res.data)
         if name in CART_RESULTS:
             st.cart_items = int(res.data.get("item_count", 0))
+            st.cart_ids = [str(i["dish_id"]) for i in res.data.get("items", [])]
         if name == "search_restaurants":
             _remember_limits(st, ctx, args)
+        if name in ("search_restaurants", "get_menu"):
+            ctx.searches.append(listing.matched(res.data))
+            return json.dumps(listing.for_model(res.data), ensure_ascii=False)
         if name in CART_CHANGING:
             _forget_preview(st, ctx)  # any cart change voids the shown preview (D-23)
         if name == "preview_order":
@@ -239,7 +269,8 @@ class Genie:
         st.high_value_asked = False
         st.pending_cancel = None  # one open question at a time
         ctx.cancel_text = None
-        ctx.preview_question = render.preview_question(pv)
+        ctx.budget_on_card = any("budget" in n for n in [*notes, *pv.warnings])
+        ctx.preview_question = render.preview_question(pv, ctx.lang)
         ctx.preview_text = f"{render.render_preview(pv, notes)}\n\n{ctx.preview_question}"
         return notes
 
@@ -260,7 +291,7 @@ class Genie:
         st.pending_preview = None  # one open question at a time
         st.high_value_asked = False
         ctx.preview_text = None
-        ctx.cancel_text = render.cancel_question(order)
+        ctx.cancel_text = render.cancel_question(order, ctx.lang)
         note = "The system will now ask the user to confirm the cancellation. Do not say it is cancelled."
         return ToolResult.success({"status": "awaiting_user_confirmation", "message": note}).text
 
@@ -274,22 +305,22 @@ class Genie:
             text = await self._place(st, ctx, pending, decision.confirm_high_value)
         elif kind == "ask_high_value" and pending is not None:
             st.high_value_asked = True
-            text = render.high_value_question(pending.total)
+            text = render.high_value_question(pending.total, ctx.lang)
         elif kind == "refresh_preview":
-            text = await self._refresh_preview(st, ctx, "That preview has expired, so here is a fresh one.")
+            text = await self._refresh_preview(st, ctx, render.say("expired", ctx.lang))
         elif kind == "decline_order":
             st.forget_open_questions()
             st.limits = Limits()  # a declined order ends that request: its limits no longer apply
-            text = render.declined_order()
+            text = render.declined_order(ctx.lang)
         elif kind == "cancel" and cancel is not None:
             text = await self._cancel(st, ctx, cancel)
         elif kind == "decline_cancel" and cancel is not None:
             st.pending_cancel = None
-            text = render.declined_cancel(cancel.order_id)
+            text = render.declined_cancel(cancel.order_id, ctx.lang)
         elif kind == "reask_cancel" and cancel is not None:
-            text = render.reask_cancel(cancel.order_id)
+            text = render.reask_cancel(cancel.order_id, ctx.lang)
         else:  # reask_order
-            text = render.reask_order()
+            text = render.reask_order(ctx.lang)
         st.messages.append({"role": "user", "content": user_text})
         st.messages.append({"role": "assistant", "content": text})
         return text
@@ -302,10 +333,10 @@ class Genie:
             order = OrderView.model_validate(res.data)
             _order_done(st)
             ctx.placed_order_id = order.order_id
-            return render.render_order(order)
+            return render.render_order(order, ctx.lang)
         code = res.data.get("code")
         if code in REFRESH_CODES:
-            return await self._refresh_preview(st, ctx, "That preview is no longer valid (the cart or the time changed), so here is a fresh one.")
+            return await self._refresh_preview(st, ctx, render.say("stale", ctx.lang))
         if code == "CONFIRMATION_USED":  # it was placed, but we never saw or saved the answer
             _order_done(st)
             return render.ALREADY_PLACED_TEXT
@@ -330,7 +361,7 @@ class Genie:
         if not res.ok:
             return render.render_error(res.data)
         ctx.cancelled_order_id = cancel.order_id
-        return render.render_cancelled(OrderView.model_validate(res.data))
+        return render.render_cancelled(OrderView.model_validate(res.data), ctx.lang)
 
     # ---- helpers ----------------------------------------------------------------------------
 
@@ -341,21 +372,36 @@ class Genie:
         pv = st.pending_preview
         preview_asked = pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)
         cancel_asked = st.pending_cancel is not None and st.pending_cancel.asked_turn == st.turn and bool(ctx.cancel_text)
-        if preview_asked or cancel_asked:
-            # The code's question must be the only one on screen, or a "yes" could answer the model's (D-25).
-            model_text = render.strip_questions(model_text)
-        parts = [model_text.strip()] if model_text.strip() else []
+        words = self._tidy(st, ctx, model_text, preview_asked=preview_asked, code_asks=preview_asked or cancel_asked)
+        parts = [words.strip()] if words.strip() else []
         if preview_asked:
             parts.append(PREVIEW_MARKER if for_history else str(ctx.preview_text))
         if cancel_asked:
             parts.append(CANCEL_MARKER if for_history else str(ctx.cancel_text))
         return "\n\n".join(parts)
 
+    def _tidy(self, st: ConversationState, ctx: _Turn, text: str, *, preview_asked: bool, code_asks: bool) -> str:
+        """The model's words made true to the tools: option lines and the match count written by code,
+        nothing repeated that the preview card already says."""
+        if preview_asked and ctx.choice:
+            return ""  # the user chose the dish: the preview confirms it, without an invented reason
+        text, listed = listing.format_options(text, st, allergens_asked=ctx.allergens_asked)
+        if preview_asked and ctx.budget_on_card:
+            text = grounding.drop_sentences(text, BUDGET_TALK)
+        if code_asks:
+            # The code's question must be the only one on screen, or a "yes" could answer the model's (D-25).
+            return render.strip_questions(text)
+        count = listing.count_line(listed, ctx.searches, st, ctx.lang)
+        return "\n\n".join(part for part in (listing.drop_own_count(text), count) if part)
+
     def _audit(self, st: ConversationState, ctx: _Turn, text: str) -> grounding.Problem:
         """Is the model's final text grounded in what the tools returned? (an empty reply is fine when the code adds a question)"""
         pv = st.pending_preview
         code_question = (pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)) or bool(ctx.cancel_text)
-        return grounding.check(text, st.seen_dish_ids, st.seen_dish_names, expect_text=not code_question)
+        problem = grounding.check(text, st.seen_dish_ids, st.seen_dish_names, expect_text=not code_question)
+        searched = set().union(*(ids for ids, _ in ctx.searches))
+        claims = grounding.false_price_claims(text, st.dishes, set(st.shown_ids) | set(st.cart_ids), searched)
+        return replace(problem, false_claims=tuple(claims))
 
     def _close_failed_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
         """End a turn that stopped early: keep the history valid and still show any preview opened this turn."""
@@ -435,6 +481,7 @@ def _order_done(st: ConversationState) -> None:
     st.forget_open_questions()
     st.limits = Limits()  # the order is done: its limits no longer apply (D-23)
     st.cart_items = 0
+    st.cart_ids = []
 
 
 def _public_preview(pv: PreviewResult) -> dict[str, Any]:

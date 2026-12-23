@@ -105,7 +105,8 @@ async def test_a_yes_after_such_a_turn_places_exactly_the_previewed_order() -> N
 async def test_a_dish_id_no_tool_returned_is_sent_back_once_for_a_rewrite() -> None:
     rig = Rig(call(("search_restaurants", {"query": "fried rice"})), say("Try Chicken Fried Rice (D9999)."), say("Try Pav Bhaji (D2710)."))
     result = await rig.say("fried rice please")
-    assert result.text == "Try Pav Bhaji (D2710)." and len(rig.llm.calls) == 3
+    assert result.text == "Try Pav Bhaji." and len(rig.llm.calls) == 3  # the id is hidden on screen
+    assert rig.state.messages[-1]["content"] == "Try Pav Bhaji (D2710)."  # and kept in the history
     note = rig.llm.calls[2]["messages"][-1]
     assert note["role"] == "user" and "D9999" in note["content"] and "no tool returned" in note["content"]
     assert_history_is_valid(rig.state.messages)
@@ -114,13 +115,14 @@ async def test_a_dish_id_no_tool_returned_is_sent_back_once_for_a_rewrite() -> N
 async def test_a_second_invented_id_is_cut_out_of_the_reply() -> None:
     rig = Rig(call(("search_restaurants", {})), say("Try D9999."), say("Options: Pav Bhaji (D2710). Or D9998 as well. Enjoy."))
     result = await rig.say("something")
-    assert "D9998" not in result.text and "D2710" in result.text and "Enjoy." in result.text and len(rig.llm.calls) == 3
+    assert result.text == "Options: Pav Bhaji. Enjoy." and len(rig.llm.calls) == 3
+    assert "D9998" not in rig.state.messages[-1]["content"] and "D2710" in rig.state.messages[-1]["content"]
 
 
 async def test_ids_from_this_conversations_tool_results_are_fine_and_cost_no_extra_call() -> None:
     rig = Rig(call(("search_restaurants", {})), say("Pav Bhaji (D2710) is nearby."))
     result = await rig.say("something spicy")
-    assert result.text == "Pav Bhaji (D2710) is nearby." and len(rig.llm.calls) == 2
+    assert result.text == "Pav Bhaji is nearby." and len(rig.llm.calls) == 2
     assert "D2710" in rig.state.seen_dish_ids
 
 
@@ -290,7 +292,7 @@ def test_degenerate_replies_are_caught_only_when_nothing_else_will_be_shown() ->
 async def test_an_offer_with_no_real_dish_is_sent_back_once_and_the_rewrite_is_used() -> None:
     rig = Rig(call(("search_restaurants", {"query": "fried rice"})), say("Not available. Would you like to try chicken fried rice?"), say("Not available. Try Pav Bhaji (D2710) instead."))
     result = await rig.say("egg fried rice please")
-    assert result.text == "Not available. Try Pav Bhaji (D2710) instead." and len(rig.llm.calls) == 3
+    assert result.text == "Not available. Try Pav Bhaji instead." and len(rig.llm.calls) == 3
     note = rig.llm.calls[2]["messages"][-1]
     assert note["role"] == "user" and "names no dish that a tool returned" in note["content"]
 
