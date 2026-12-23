@@ -431,8 +431,21 @@ async def test_an_error_from_the_server_shows_a_name_not_an_id() -> None:
         ("हाँ", "hi"),
         ("hi, do you have biryani?", "en"),
         ("order 10 paneer biryanis for the office", "en"),
-        ("make it two", "en"),
-        ("cancel my order", "en"),
+        ("show me something else", "en"),
+        ("where is my order?", "en"),
+        ("I'm craving something sweet", "en"),
+        ("Order me a masala dosa under 300", "en"),
+        ("english please, I cannot read this", "en"),
+        ("in english", "en"),
+        ("make it two", None),
+        ("less spicy", None),
+        ("cheaper one", None),
+        ("remove it", None),
+        ("the second one", None),
+        ("cancel my order", None),
+        ("paneer butter masala", None),
+        ("Veg Hakka Noodles (Special)", None),
+        ("chicken biryani under 300", None),
         ("yes", None),
         ("Yes please", None),
         ("no", None),
@@ -533,6 +546,20 @@ async def test_an_english_sentence_switches_back_to_english() -> None:
     changed = await rig.say("please make that two of them")
     assert "Shall I place this order?" in changed.text
     assert (await rig.say("yes")).text.startswith("Order placed.")
+
+
+@pytest.mark.parametrize("edit", ["make it two", "less spicy", "cheaper one", "remove it", "Pav Bhaji"])
+async def test_a_short_edit_or_a_dish_name_keeps_hinglish(edit: str) -> None:
+    rig = await _previewed()
+    rig.script(call(("update_cart_item", {"dish_id": "D2710", "qty": 2})), call(("preview_order", {})), say(""))
+    changed = await rig.say(edit)
+    assert "Yeh order place kar doon?" in changed.text and rig.state.lang == "hinglish"
+    assert "writing in Hinglish" in rig.llm.calls[-1]["messages"][0]["content"]
+
+
+async def test_an_english_first_message_gets_english_even_when_it_is_only_a_dish() -> None:
+    rig = Rig(call(("add_to_cart", {"dish_id": "D2710"})), call(("preview_order", {})), say(""))
+    assert "Shall I place this order?" in (await rig.say("pav bhaji")).text
 
 
 async def test_the_model_is_told_the_language_except_for_english() -> None:

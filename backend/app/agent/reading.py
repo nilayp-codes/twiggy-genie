@@ -20,24 +20,29 @@ _HINGLISH = frozenset(
     pehle doosra dusra teesra tisra ruko mat bas chalega milega hoga rakho hatao liye wahi badal badlo
     dena dedo lunga lungi loonga lenge nikalo chahta chahti""".split()
 )
-# Words people type the same way in every language: a message made only of these (or of digits) does
-# not change the language of the conversation.
-_ANY_LANGUAGE = frozenset(
-    """yes y yeah yep yup no nope ok okay k sure confirm confirmed cancel order option number please pls
-    one two three four five first second third st nd rd th""".split()
+# A message in Latin letters switches the conversation to English only when it reads as a sentence.
+# A short edit ("make it two", "less spicy", "remove it") or a dish name says nothing about which
+# language the user wants, so it keeps the one they were using. Dish names are at most 4 words.
+_SENTENCE_WORDS = frozenset(
+    """i im you we what which where when why how is are am do does did can could would will should
+    want need have has something anything there""".split()
 )
+_SENTENCE_MIN_WORDS = 3  # with one of the words above
+_ALWAYS_SENTENCE_WORDS = 6  # long enough to be a sentence whatever the words
 _LANGUAGE_NAMES: dict[str, str] = {"hinglish": "Hinglish (Hindi in Latin letters)", "hi": "Hindi in Devanagari"}
 
 
 def detect_language(text: str) -> Lang | None:
-    """Devanagari is Hindi; a clearly Hindi word in Latin letters is Hinglish; other words are English.
-    None for a message with no language of its own ("yes", "ok", "2", "option 3")."""
+    """Devanagari is Hindi; a clearly Hindi word in Latin letters is Hinglish; an English sentence is
+    English. None for anything shorter ("yes", "make it two", "paneer biryani"): keep the language."""
     if _DEVANAGARI.search(text):
         return "hi"
     words = re.findall(r"[a-z]+", text.lower())
     if any(w in _HINGLISH for w in words):
         return "hinglish"
-    return "en" if any(w not in _ANY_LANGUAGE for w in words) else None
+    if "english" in words or len(words) >= _ALWAYS_SENTENCE_WORDS:
+        return "en"
+    return "en" if len(words) >= _SENTENCE_MIN_WORDS and _SENTENCE_WORDS.intersection(words) else None
 
 
 def language_note(lang: Lang) -> str | None:
