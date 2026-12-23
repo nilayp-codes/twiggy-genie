@@ -8,7 +8,8 @@ Flow of one `chat()` call:
 Direct Gemini (`gemini/...`) differs: calls are throttled to 12 per minute PER MODEL, a per-minute 429
 waits for the delay Google asks for, and a daily-quota 429 skips straight to the fallback.
 
-When there is a fallback that is ready now, the primary is never waited for more than 5 s. A used-up
+When there is a fallback that is ready now, the primary is never waited for more than 5 s, and a call
+that timed out is not repeated on the primary. A used-up
 daily quota is remembered for a while, so it is not tried again on every message. An OpenRouter model
 without a key is never called.
 
@@ -211,9 +212,13 @@ class LLMClient:
     def _queue_s(self, model: str) -> float:
         return self._throttle(model).delay() if is_direct_gemini(model) else 0.0
 
+    def _ready(self, fallback: str | None) -> bool:
+        """There is a fallback, and it would not keep us waiting."""
+        return fallback is not None and self._queue_s(fallback) <= MAX_PRIMARY_WAIT_S
+
     def _rather_fall_back(self, wait: float, fallback: str | None) -> bool:
-        """True if waiting `wait` seconds is too long AND the fallback would not keep us waiting too."""
-        return fallback is not None and wait > MAX_PRIMARY_WAIT_S and self._queue_s(fallback) <= MAX_PRIMARY_WAIT_S
+        """True if waiting `wait` seconds is too long AND the fallback can answer instead."""
+        return wait > MAX_PRIMARY_WAIT_S and self._ready(fallback)
 
     async def _with_retries(
         self,
@@ -239,6 +244,9 @@ class LLMClient:
                 logger.warning("LLM call to %s failed (%s): %s", model, kind.value, type(exc).__name__)
                 if kind is Kind.DAILY_QUOTA:
                     self._quota_used_until[model] = self._clock() + self.settings.llm_daily_quota_cooldown_s
+                # A timeout has already cost the whole time limit: do not spend it again on the same model.
+                if isinstance(exc, llm_errors.Timeout) and self._ready(fallback):
+                    raise LLMUnavailable(f"{model}: timed out") from exc
                 wait = self._plan_wait(model, kind, exc, delays, minute_waits)
                 if wait is None:
                     if kind is Kind.REJECTED:

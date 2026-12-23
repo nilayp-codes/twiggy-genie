@@ -154,7 +154,8 @@ async def test_5xx_recovers_on_retry_without_fallback(tmp_path: Path) -> None:
 
 async def test_timeout_and_connection_errors_are_retried(tmp_path: Path) -> None:
     errors = [litellm.Timeout("slow", model="m", llm_provider="openrouter"), litellm.APIConnectionError("down", llm_provider="openrouter", model="m")]
-    client, _, ft = make(tmp_path, [*errors, reply("fine")])
+    # (with a ready fallback a timeout is not retried: see the timeout tests below)
+    client, _, ft = make(tmp_path, [*errors, reply("fine")], llm_fallback_enabled=False)
     assert (await client.chat([], None)).text == "fine"
     assert ft.sleeps == [2.0, 4.0]
 
@@ -414,3 +415,36 @@ def test_thought_signature_survives_into_the_history_message() -> None:
     kept = _history_message(Message(role="assistant", content=None, tool_calls=[call]))
     assert kept["role"] == "assistant"
     assert kept["tool_calls"][0]["provider_specific_fields"] == {"thought_signature": "sig-abc"}
+
+
+# ---- timeouts ----------------------------------------------------------------------------------
+
+
+def timeout() -> Exception:
+    return litellm.Timeout("slow", model="m", llm_provider="openrouter")
+
+
+async def test_a_timeout_goes_to_a_ready_fallback_at_once(tmp_path: Path) -> None:
+    client, fake, ft = make(tmp_path, [timeout(), reply("from fallback")])
+    r = await client.chat([], None)
+    assert models_called(fake) == [PRIMARY, FALLBACK]
+    assert ft.sleeps == []
+    assert r.fell_back and r.fallback_reason == f"{PRIMARY}: timed out"
+
+
+async def test_a_timeout_without_a_fallback_is_retried(tmp_path: Path) -> None:
+    client, fake, ft = make(tmp_path, [timeout(), reply("second try")], llm_fallback_enabled=False)
+    r = await client.chat([], None)
+    assert models_called(fake) == [PRIMARY, PRIMARY]
+    assert ft.sleeps == [2.0] and r.text == "second try"
+
+
+async def test_a_timeout_is_retried_when_the_fallback_is_throttled(tmp_path: Path) -> None:
+    client, fake, ft = make(
+        tmp_path, [timeout(), reply("second try")],
+        llm_primary=GEMINI, llm_fallback="gemini/gemini-3.1-flash-lite", gemini_requests_per_min=2,
+    )  # fmt: skip
+    for _ in range(2):  # the fallback's calls for this minute are used up
+        await client._throttle("gemini/gemini-3.1-flash-lite").wait()
+    r = await client.chat([], None)
+    assert models_called(fake) == [GEMINI, GEMINI] and not r.fell_back
