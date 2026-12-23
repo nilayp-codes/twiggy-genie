@@ -1,0 +1,103 @@
+"use client";
+
+// The main screen: chats | conversation | cart. On a phone the chats are a drawer and the cart is a
+// bar at the bottom that opens into a sheet.
+
+import { useRef, useState } from "react";
+
+import { AppHeader } from "@/components/AppHeader";
+import { CartPanel, cartSummary } from "@/components/chat/CartPanel";
+import { Composer } from "@/components/chat/Composer";
+import { ConversationList } from "@/components/chat/ConversationList";
+import { EmptyChat } from "@/components/chat/EmptyChat";
+import { MessageList } from "@/components/chat/MessageList";
+import { BagIcon, ChatsIcon, CrossIcon } from "@/components/icons";
+import { Modal } from "@/components/Modal";
+import { useSignedIn, useSlow } from "@/lib/hooks";
+import { useChat } from "@/lib/useChat";
+import type { Cart } from "@/lib/types";
+
+function CartOnPhone({ cart }: { cart: Cart | null }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="md:hidden">
+      <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
+        className="flex min-h-12 w-full items-center gap-2 border-t border-line bg-leaf-soft px-4 font-bold text-leaf-deep">
+        <BagIcon /> {cartSummary(cart)}
+        <span className="ml-auto text-sm underline">View cart</span>
+      </button>
+      <Modal open={open} onClose={() => setOpen(false)} label="Your cart" className="sheet">
+        <div className="p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="text-xl font-bold">Your cart</h2>
+            <button type="button" className="btn-secondary px-3" aria-label="Close cart" onClick={() => setOpen(false)}>
+              <CrossIcon />
+            </button>
+          </div>
+          <CartPanel cart={cart} />
+        </div>
+      </Modal>
+    </div>
+  );
+}
+
+function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const { state, opening } = chat;
+  const openingSlow = useSlow(opening);
+  const busy = state.phase !== "idle" || opening;
+  return (
+    <main id="main" className="flex min-w-0 flex-1 flex-col">
+      <h1 className="sr-only">Chat with Genie</h1>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6">
+        <div className="mx-auto max-w-2xl">
+          {opening && <p role="status" className="text-muted">{openingSlow ? "Waking up the kitchen…" : "Opening the chat…"}</p>}
+          {!opening && state.items.length === 0 && <EmptyChat profile={chat.profile} onPick={chat.submit} />}
+          <MessageList state={state} onYes={() => chat.submit("yes")} onChange={() => input.current?.focus()} />
+        </div>
+      </div>
+      <div className="px-3 pt-1 pb-2 sm:px-6">
+        <div className="mx-auto max-w-2xl">
+          {state.notice && <p role="alert" className="notice mb-2">{state.notice}</p>}
+          <Composer value={chat.draft} onChange={chat.setDraft} onSend={() => chat.submit(chat.draft)}
+            busy={busy} profile={chat.profile} inputRef={input} />
+        </div>
+      </div>
+      <CartOnPhone cart={chat.cart} />
+    </main>
+  );
+}
+
+export function ChatScreen() {
+  const ready = useSignedIn();
+  const chat = useChat(ready);
+  const [drawer, setDrawer] = useState(false);
+  if (!ready) return <p role="status" className="p-4 text-muted">Loading…</p>;
+
+  const list = (
+    <ConversationList conversations={chat.conversations} current={chat.state.conversationId}
+      onOpen={(id) => { setDrawer(false); void chat.open(id); }} />
+  );
+  const openDrawer = (
+    <button type="button" className="btn-secondary px-3 lg:hidden" aria-label="Your chats"
+      aria-haspopup="dialog" onClick={() => setDrawer(true)}>
+      <ChatsIcon />
+    </button>
+  );
+  return (
+    <div className="flex h-dvh flex-col">
+      <AppHeader start={openDrawer} />
+      <div className="flex min-h-0 flex-1">
+        <aside className="flex w-60 shrink-0 flex-col border-r border-line p-3 max-lg:hidden">{list}</aside>
+        <ChatColumn chat={chat} />
+        <aside aria-labelledby="cart-title" className="w-72 shrink-0 overflow-y-auto border-l border-line bg-card p-4 max-md:hidden">
+          <h2 id="cart-title" className="mb-3 text-xl font-bold">Your cart</h2>
+          <CartPanel cart={chat.cart} />
+        </aside>
+      </div>
+      <Modal open={drawer} onClose={() => setDrawer(false)} label="Your chats" className="drawer">
+        <div className="flex h-full flex-col p-3">{list}</div>
+      </Modal>
+    </div>
+  );
+}
