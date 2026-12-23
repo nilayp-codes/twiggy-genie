@@ -8,14 +8,18 @@ import { PROFILE_FIELDS, ProfileFields } from "@/components/ProfileFields";
 import { api } from "@/lib/api";
 import { useSignedIn, useSlow } from "@/lib/hooks";
 import { changedFields } from "@/lib/profileChanges";
+import { onScreen } from "@/lib/reply";
 import type { Profile, ProfileUpdateResult } from "@/lib/types";
 import { useSubmit } from "@/lib/useForm";
 
 const DEMO_EMAIL = /@eval\.twiggy\.invalid$/;
 
+/** A demo account's address as it is shown. Unchanged fields are not sent, so nothing stored changes. */
+const forScreen = <T extends Profile>(profile: T): T => ({ ...profile, address: onScreen(profile.address) });
+
 function ProfileForm({ initial }: { initial: Profile }) {
-  const [saved, setSaved] = useState(initial);
-  const [values, setValues] = useState(initial);
+  const [saved, setSaved] = useState(() => forScreen(initial));
+  const [values, setValues] = useState(saved);
   const [result, setResult] = useState<ProfileUpdateResult | null>(null);
   const { busy, slow, errors, formError, submit } = useSubmit(PROFILE_FIELDS);
 
@@ -24,7 +28,7 @@ function ProfileForm({ initial }: { initial: Profile }) {
     setResult(null);
     void submit(async () => {
       const body = changedFields(saved, values);
-      const next = await api<ProfileUpdateResult>("/api/profile", { method: "PUT", body });
+      const next = forScreen(await api<ProfileUpdateResult>("/api/profile", { method: "PUT", body }));
       setSaved(next);
       setValues(next);
       setResult(next);

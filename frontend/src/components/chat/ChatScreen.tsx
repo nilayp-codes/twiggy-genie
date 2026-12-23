@@ -13,18 +13,19 @@ import { EmptyChat } from "@/components/chat/EmptyChat";
 import { MessageList } from "@/components/chat/MessageList";
 import { BagIcon, ChatsIcon, CrossIcon } from "@/components/icons";
 import { Modal } from "@/components/Modal";
-import { useSignedIn, useSlow, useStickToBottom } from "@/lib/hooks";
+import { useCartChanges, useSignedIn, useSlow, useStickToBottom } from "@/lib/hooks";
 import { useChat } from "@/lib/useChat";
 import type { Cart } from "@/lib/types";
-import { inRupees } from "@/lib/words";
+import { onScreen } from "@/lib/reply";
 
 function CartOnPhone({ cart, failed }: { cart: Cart | null; failed: boolean }) {
   const [open, setOpen] = useState(false);
+  const changes = useCartChanges(cart);
   return (
     <div className="md:hidden">
       <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog"
         className="flex min-h-12 w-full items-center gap-2 border-t border-line bg-leaf-soft px-4 font-bold text-leaf-deep">
-        <BagIcon /> {cartSummary(cart)}
+        <BagIcon /> <span key={changes.version} className={changes.total ? "flash" : ""}>{cartSummary(cart)}</span>
         <span className="ml-auto text-sm underline">View cart</span>
       </button>
       <Modal open={open} onClose={() => setOpen(false)} label="Your cart" className="sheet">
@@ -63,12 +64,12 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
           {!opening && state.items.length === 0 && (
             <EmptyChat profile={chat.profile} onPick={(text) => { box.current?.focus(); submit(text); }} />
           )}
-          <MessageList state={state} cart={chat.cart} onYes={() => submit("yes")} onChange={() => input.current?.focus()} />
+          <MessageList state={state} cart={chat.cart} onYes={() => submit("yes")} onPick={submit} onChange={() => input.current?.focus()} />
         </div>
       </div>
       <div className="px-3 pt-1 pb-2 sm:px-6">
         <div className="mx-auto max-w-2xl">
-          {state.notice && <p role="alert" className="notice mb-2">{inRupees(state.notice)}</p>}
+          {state.notice && <p role="alert" className="notice mb-2">{onScreen(state.notice)}</p>}
           <Composer value={chat.draft} onChange={chat.setDraft} onSend={() => submit(chat.draft)}
             busy={busy} profile={chat.profile} inputRef={input} />
         </div>

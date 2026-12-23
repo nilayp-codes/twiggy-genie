@@ -3,7 +3,9 @@
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
+import { cartChanges, NO_CHANGES, type CartChanges } from "./cartChanges";
 import { getToken } from "./session";
+import type { Cart } from "./types";
 
 const noSubscription = () => () => undefined;
 
@@ -36,6 +38,25 @@ export function useSlow(pending: boolean, ms = 3000): boolean {
   return pending && slow;
 }
 
+const REDUCED = "(prefers-reduced-motion: reduce)";
+const watchMotion = (changed: () => void) => {
+  const query = window.matchMedia(REDUCED);
+  query.addEventListener("change", changed);
+  return () => query.removeEventListener("change", changed);
+};
+
+export function useReducedMotion(): boolean {
+  return useSyncExternalStore(watchMotion, () => window.matchMedia(REDUCED).matches, () => false);
+}
+
+/** What changed in the cart since it was last read, for a short highlight. The first read is not a change. */
+export function useCartChanges(cart: Cart | null): CartChanges {
+  const [seen, setSeen] = useState({ cart, changes: NO_CHANGES });
+  // Adjusting state while rendering is React's own pattern for "what was it before?".
+  if (seen.cart !== cart) setSeen({ cart, changes: cartChanges(seen.cart, cart, seen.changes) });
+  return seen.changes;
+}
+
 const NEAR_BOTTOM_PX = 80;
 
 /**
@@ -50,13 +71,20 @@ export function useStickToBottom() {
   useEffect(() => {
     const el = box.current;
     if (!el?.firstElementChild) return;
-    // Only a move UP means the reader left the end. A card that grows between our own scroll and its
-    // scroll event also leaves a gap, and must not stop the following.
+    // Only a move UP means the reader left the end, however small: text being typed must not pull them
+    // back. A card that grows between our own scroll and its scroll event also leaves a gap, and must
+    // not stop the following.
     let lastTop = el.scrollTop;
     const onScroll = () => {
-      if (el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX) pinned.current = true;
+      const gap = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (gap < 2) pinned.current = true;
       else if (el.scrollTop < lastTop) pinned.current = false;
+      else if (gap < NEAR_BOTTOM_PX) pinned.current = true;
       lastTop = el.scrollTop;
+    };
+    // The wheel is heard before the scroll: our own scrolling must not undo the reader's first notch.
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0 && el.scrollHeight > el.clientHeight) pinned.current = false;
     };
     // Opening a trace is reading, not waiting for more: do not jump away from it.
     const onClick = (event: Event) => {
@@ -68,7 +96,9 @@ export function useStickToBottom() {
     observer.observe(el.firstElementChild);
     el.addEventListener("scroll", onScroll, { passive: true });
     el.addEventListener("click", onClick);
+    el.addEventListener("wheel", onWheel, { passive: true });
     return () => {
+      el.removeEventListener("wheel", onWheel);
       observer.disconnect();
       el.removeEventListener("scroll", onScroll);
       el.removeEventListener("click", onClick);

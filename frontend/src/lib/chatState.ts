@@ -12,7 +12,9 @@ export type Step = {
   ms?: number;
 };
 
-export type UserItem = { kind: "user"; key: string; text: string };
+// `fresh`: it happened on this screen, after the last message sent. Only fresh items animate, so a
+// reloaded or reopened chat never replays, and a new message completes the reply before it at once.
+export type UserItem = { kind: "user"; key: string; text: string; fresh: boolean };
 
 export type AssistantItem = {
   kind: "assistant";
@@ -23,6 +25,7 @@ export type AssistantItem = {
   orders: Order[]; // sent live by the server
   orderIds: string[]; // from a saved trace: the card is fetched
   live: boolean; // the reply is still being written
+  fresh: boolean;
   problem: string | null;
 };
 
@@ -55,12 +58,12 @@ export const NO_REPLY_TEXT =
   "That message got no reply. Check your cart and orders before sending it again.";
 
 function assistant(key: string, patch: Partial<AssistantItem> = {}): AssistantItem {
-  return { kind: "assistant", key, text: "", steps: [], preview: null, orders: [], orderIds: [], live: false, problem: null, ...patch };
+  return { kind: "assistant", key, text: "", steps: [], preview: null, orders: [], orderIds: [], live: false, fresh: false, problem: null, ...patch };
 }
 
 export function fromMessage(message: Message): Item {
   const key = `m${message.id}`;
-  if (message.role === "user") return { kind: "user", key, text: message.text };
+  if (message.role === "user") return { kind: "user", key, text: message.text, fresh: false };
   const orderIds = message.tools
     .filter((t) => t.ok && ORDER_TOOLS.has(t.name) && typeof t.args.order_id === "string")
     .map((t) => t.args.order_id as string);
@@ -136,9 +139,9 @@ export function reducer(state: ChatState, action: Action): ChatState {
     case "send": {
       const turns = state.turns + 1;
       const items: Item[] = [
-        ...state.items,
-        { kind: "user", key: `u${turns}`, text: action.text },
-        assistant(`a${turns}`, { live: true }),
+        ...state.items.map((item) => ({ ...item, fresh: false })),
+        { kind: "user", key: `u${turns}`, text: action.text, fresh: true },
+        assistant(`a${turns}`, { live: true, fresh: true }),
       ];
       return { ...state, items, turns, phase: "sending", notice: null };
     }

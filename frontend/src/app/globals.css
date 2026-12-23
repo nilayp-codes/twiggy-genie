@@ -85,6 +85,48 @@
   animation: rise 0.25s ease-out both;
 }
 
+/* Only things that happen while you watch move (they are marked "fresh"); a reloaded chat is still. */
+@keyframes slide-up {
+  from { opacity: 0; transform: translateY(24px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes pop {
+  0% { transform: scale(0.4); }
+  60% { transform: scale(1.25); }
+  100% { transform: none; }
+}
+@keyframes draw {
+  from { stroke-dashoffset: 1; }
+  to { stroke-dashoffset: 0; }
+}
+@keyframes flash {
+  from { background-color: var(--color-turmeric-soft); }
+  to { background-color: transparent; }
+}
+.slide-up {
+  animation: slide-up 0.3s ease-out both;
+}
+.pop {
+  animation: pop 0.3s ease-out both;
+}
+.draw path {
+  stroke-dasharray: 1;
+  animation: draw 0.5s 0.2s ease-out both;
+}
+.flash {
+  border-radius: var(--radius-sm);
+  animation: flash 1.2s ease-out;
+}
+.caret {
+  display: inline-block;
+  width: 0.5ch;
+  height: 1em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background-color: var(--color-leaf);
+  animation: blink 1s infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;
