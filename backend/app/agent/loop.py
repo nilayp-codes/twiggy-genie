@@ -100,6 +100,7 @@ class _Turn:
     choice: bool = False
     allergens_asked: bool = False
     details_asked: bool = False
+    wants_order: bool = False
     searches: list[tuple[set[str], int]] = field(default_factory=list)  # (dish ids returned, dishes matched)
     budget_on_card: bool = False
     read_back: set[str] = field(default_factory=set)  # dishes of a cart or order result read this turn
@@ -111,6 +112,7 @@ def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
     return _Turn(
         emit=emit, lang=own or kept, language_note=reading.language_note(own or kept), show_only=reading.is_show_only(text),
         choice=reading.is_choice(text), allergens_asked=reading.asks_allergens(text), details_asked=reading.asks_details(text),
+        wants_order=reading.wants_order(text),
     )  # fmt: skip
 
 
@@ -401,8 +403,11 @@ class Genie:
             return render.strip_questions(text)
         count = listing.count_line(listed, ctx.searches, st, ctx.lang)
         text = listing.drop_own_count(text, code_counts=count is not None)
-        # Not in the history: a model that sees the count line there writes its own copy of it.
-        return "\n\n".join(part for part in (text, None if for_history else count) if part)
+        # "Order 10 biryanis" answered by a bare list leaves the user with nothing to reply to.
+        asks = ctx.wants_order and bool(listed) and not any(render.is_question(s) for s in render.SENTENCE_END.split(text))
+        which = render.say("which_one", ctx.lang) if asks else None
+        # The count is not in the history: a model that sees it there writes its own copy of it.
+        return "\n\n".join(part for part in (text, None if for_history else count, which) if part)
 
     def _audit(self, st: ConversationState, ctx: _Turn, text: str) -> grounding.Problem:
         """Is the model's final text grounded in what the tools returned? (an empty reply is fine when the code adds a question)"""

@@ -99,6 +99,14 @@ def asks_details(text: str) -> bool:
     return bool(_DETAILS.search(text))
 
 
+# Asking to be served, not only to look.
+_ORDER = re.compile(r"\b(order|get me|mangao|mangwao|manga do|mangwa do|bhej|bhejo|khaana hai|khana hai)\b|मंगा|भेज|खाना है", re.I)
+
+
+def wants_order(text: str) -> bool:
+    return bool(_ORDER.search(text))
+
+
 _ALLERGENS = re.compile(r"allerg|\bcontains?\b|peanut|\bnuts?\b|dairy|gluten|\bsoy\b|shellfish|एलर्जी", re.I)
 
 

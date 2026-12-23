@@ -53,6 +53,11 @@ _TEXT: dict[str, dict[Lang, str]] = {
         "hinglish": "Yeh order Rs {total} ka hai, jo Rs 2,000 se upar hai. Kya aap sach mein Rs {total} ka order karna chahte hain? Confirm karne ke liye dobara \"haan\" likhiye.",
         "hi": "यह ऑर्डर Rs {total} का है, जो Rs 2,000 से ऊपर है। क्या आप सच में Rs {total} का ऑर्डर करना चाहते हैं? पक्का करने के लिए दोबारा \"हाँ\" लिखें।",
     },
+    "which_one": {
+        "en": "Which one should I order? Reply with its number.",
+        "hinglish": "Kaunsa order karoon? Uska number likhiye.",
+        "hi": "कौन सा ऑर्डर करूँ? उसका नंबर लिखें।",
+    },
     "reask_order": {
         "en": "I need a plain \"yes\" on its own to place the order. Reply \"yes\" to confirm, or tell me what to change.",
         "hinglish": "Order place karne ke liye mujhe sirf \"haan\" chahiye. \"haan\" likhiye, ya bataiye kya badalna hai.",

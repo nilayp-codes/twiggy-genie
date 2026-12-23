@@ -167,6 +167,29 @@ async def test_without_that_the_line_has_no_rating_or_spice() -> None:
     assert "rated" not in result.text and "spice 0" not in result.text
 
 
+@pytest.mark.parametrize(
+    "message, question",
+    [
+        ("order 10 biryanis for the office", "Which one should I order? Reply with its number."),
+        ("Mujhe biryani khaana hai", "Kaunsa order karoon? Uska number likhiye."),
+        ("get me a light lunch", "Which one should I order? Reply with its number."),
+        ("बिरयानी मंगा दो", "कौन सा ऑर्डर करूँ? उसका नंबर लिखें।"),
+    ],
+)
+async def test_an_order_answered_by_a_list_ends_with_a_question(message: str, question: str) -> None:
+    result = await rig_with("- D2118\n- D2301").say(message)
+    assert result.text.endswith(question)
+
+
+@pytest.mark.parametrize(
+    "message, reply",
+    [("biryani dikhao", "- D2118"), ("order biryani", "- D2118\nWhich one do you like?"), ("order biryani", "I found none.")],
+)
+async def test_no_question_for_looking_or_when_one_is_already_there(message: str, reply: str) -> None:
+    result = await rig_with(reply).say(message)
+    assert "Which one should I order" not in result.text and "Kaunsa order" not in result.text
+
+
 # ---- lists the model writes in another shape ---------------------------------------------------
 
 TABLE = """Here they are:
