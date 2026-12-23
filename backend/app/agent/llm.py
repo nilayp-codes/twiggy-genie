@@ -5,8 +5,14 @@ tests drive every branch with fakes and never call a real model.
 
 Flow of one `chat()` call:
   primary model -> on 429/5xx wait 2, 4, 8 s and retry -> still failing -> fallback model.
-Direct Gemini (`gemini/...`) differs: calls are throttled to 12 per minute, a per-minute 429 waits
-for the delay Google asks for, and a daily-quota 429 skips straight to the fallback.
+Direct Gemini (`gemini/...`) differs: calls are throttled to 12 per minute PER MODEL, a per-minute 429
+waits for the delay Google asks for, and a daily-quota 429 skips straight to the fallback.
+
+When there is a fallback that is ready now, the primary is never waited for more than 5 s. A used-up
+daily quota is remembered for a while, so it is not tried again on every message. An OpenRouter model
+without a key is never called.
+
+One LLMClient serves the whole process (all users), so nothing about a single call is kept on it.
 """
 
 import asyncio
@@ -16,6 +22,7 @@ import re
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
@@ -32,6 +39,7 @@ BACKOFF_S = (2.0, 4.0, 8.0)  # waits between retries on 429 / 5xx
 MINUTE_WAITS = 2  # how many per-minute 429s direct Gemini may wait out before falling back
 MAX_MINUTE_WAIT_S = 30.0
 DEFAULT_MINUTE_WAIT_S = 20.0
+MAX_PRIMARY_WAIT_S = 5.0  # longer than this and a ready fallback answers instead
 
 CompletionFn = Callable[..., Awaitable[Any]]
 SleepFn = Callable[[float], Awaitable[None]]
@@ -58,6 +66,13 @@ class LLMResult(BaseModel):
     cost_known: bool = True
     latency_ms: int
     attempts: int  # provider requests made for this answer, retries included, across both models
+
+
+@dataclass
+class _Tally:
+    """Counts the provider requests of ONE chat() call (the client itself is shared)."""
+
+    attempts: int = 0
 
 
 class LLMUnavailable(Exception):
@@ -118,16 +133,20 @@ class Throttle:
         self._sleep = sleep
         self._starts: deque[float] = deque()
 
+    def delay(self) -> float:
+        """Seconds until one more call would fit (0 = now). Does not count a call."""
+        now = self._clock()
+        while self._starts and now - self._starts[0] >= self.window_s:
+            self._starts.popleft()
+        if len(self._starts) < self.max_calls:
+            return 0.0
+        return self.window_s - (now - self._starts[0])
+
     async def wait(self) -> None:
         """Return when one more call fits in the window, and count it."""
-        while True:
-            now = self._clock()
-            while self._starts and now - self._starts[0] >= self.window_s:
-                self._starts.popleft()
-            if len(self._starts) < self.max_calls:
-                self._starts.append(now)
-                return
-            await self._sleep(self.window_s - (now - self._starts[0]))
+        while (wait := self.delay()) > 0:
+            await self._sleep(wait)
+        self._starts.append(self._clock())
 
 
 class LLMClient:
@@ -146,8 +165,8 @@ class LLMClient:
         self._clock = clock
         s = self.settings
         self.ledger = ledger or SpendLedger(s.llm_ledger_path, s.llm_budget_stop_usd)
-        self.throttle = Throttle(s.gemini_requests_per_min, clock, sleep)
-        self._attempts = 0
+        self._throttles: dict[str, Throttle] = {}  # one per direct-Gemini model: quotas are per model
+        self._quota_used_until: dict[str, float] = {}
 
     async def chat(
         self,
@@ -159,24 +178,58 @@ class LLMClient:
         """Ask the primary model; fall back (if enabled) when it is unavailable. `model` overrides the primary."""
         s = self.settings
         primary = model or s.llm_primary
-        self._attempts = 0
-        try:
-            return await self._with_retries(primary, messages, tools)
-        except LLMUnavailable as why:
-            if not s.llm_fallback_enabled or s.llm_fallback == primary:
-                raise
-            logger.warning("falling back from %s to %s: %s", primary, s.llm_fallback, why)
-            result = await self._with_retries(s.llm_fallback, messages, tools)
-            return result.model_copy(update={"fell_back": True, "fallback_reason": str(why)})
+        usable = s.llm_fallback_enabled and s.llm_fallback != primary and self._blocked(s.llm_fallback) is None
+        fallback = s.llm_fallback if usable else None
+        tally = _Tally()
+        why = self._blocked(primary)
+        if why is None:
+            try:
+                return await self._with_retries(primary, messages, tools, tally, fallback)
+            except LLMUnavailable as exc:
+                if fallback is None:
+                    raise
+                why = str(exc)
+        elif fallback is None:
+            raise LLMUnavailable(f"{primary}: {why}")
+        logger.warning("falling back from %s to %s: %s", primary, fallback, why)
+        result = await self._with_retries(str(fallback), messages, tools, tally, None)
+        return result.model_copy(update={"fell_back": True, "fallback_reason": why})
+
+    def _blocked(self, model: str) -> str | None:
+        """Why this model must not be called at all right now, or None."""
+        if model.startswith("openrouter/") and self._key_for(model).strip().lower() in ("", "unset"):
+            return "no OpenRouter key"
+        if self._clock() < self._quota_used_until.get(model, 0.0):
+            return "daily quota used up"
+        return None
+
+    def _throttle(self, model: str) -> Throttle:
+        if model not in self._throttles:
+            self._throttles[model] = Throttle(self.settings.gemini_requests_per_min, self._clock, self._sleep)
+        return self._throttles[model]
+
+    def _queue_s(self, model: str) -> float:
+        return self._throttle(model).delay() if is_direct_gemini(model) else 0.0
+
+    def _rather_fall_back(self, wait: float, fallback: str | None) -> bool:
+        """True if waiting `wait` seconds is too long AND the fallback would not keep us waiting too."""
+        return fallback is not None and wait > MAX_PRIMARY_WAIT_S and self._queue_s(fallback) <= MAX_PRIMARY_WAIT_S
 
     async def _with_retries(
-        self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None
+        self,
+        model: str,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        tally: _Tally,
+        fallback: str | None,
     ) -> LLMResult:
         delays = list(BACKOFF_S)
         minute_waits = MINUTE_WAITS
         while True:
+            if self._rather_fall_back(self._queue_s(model), fallback):
+                raise LLMUnavailable(f"{model}: busy (request throttle)")
             try:
-                return await self._once(model, messages, tools)
+                return await self._once(model, messages, tools, tally)
             except BudgetExceeded:
                 raise
             except Exception as exc:
@@ -184,11 +237,15 @@ class LLMClient:
                 if kind is None:
                     raise
                 logger.warning("LLM call to %s failed (%s): %s", model, kind.value, type(exc).__name__)
+                if kind is Kind.DAILY_QUOTA:
+                    self._quota_used_until[model] = self._clock() + self.settings.llm_daily_quota_cooldown_s
                 wait = self._plan_wait(model, kind, exc, delays, minute_waits)
                 if wait is None:
                     if kind is Kind.REJECTED:
                         raise LLMRequestError(f"{model} rejected the request: {type(exc).__name__}") from exc
                     raise LLMUnavailable(f"{model}: {kind.value} ({type(exc).__name__})") from exc
+                if self._rather_fall_back(wait, fallback):
+                    raise LLMUnavailable(f"{model}: {kind.value}, would wait {wait:.0f} s") from exc
                 if is_direct_gemini(model) and kind is Kind.MINUTE_LIMIT:
                     minute_waits -= 1
                 else:
@@ -209,12 +266,14 @@ class LLMClient:
         key = s.gemini_api_key if is_direct_gemini(model) else s.openrouter_api_key
         return key.get_secret_value()
 
-    async def _once(self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None) -> LLMResult:
+    async def _once(
+        self, model: str, messages: list[dict[str, Any]], tools: list[dict[str, Any]] | None, tally: _Tally
+    ) -> LLMResult:
         if model.startswith("openrouter/"):
             self.ledger.check()  # paid route: stop here if the budget is used up
         if is_direct_gemini(model):
-            await self.throttle.wait()
-        self._attempts += 1
+            await self._throttle(model).wait()
+        tally.attempts += 1
         started = self._clock()
         response = await self._completion(
             model=model,
@@ -229,9 +288,9 @@ class LLMClient:
             reasoning_effort=self.settings.llm_reasoning_effort,
         )
         latency_ms = round((self._clock() - started) * 1000)
-        return self._parse(model, response, latency_ms)
+        return self._parse(model, response, latency_ms, tally.attempts)
 
-    def _parse(self, model: str, response: Any, latency_ms: int) -> LLMResult:
+    def _parse(self, model: str, response: Any, latency_ms: int, attempts: int) -> LLMResult:
         message = response.choices[0].message
         usage = response.usage
         cost, known = self._cost(model, response)
@@ -245,7 +304,7 @@ class LLMClient:
             cost_usd=cost,
             cost_known=known,
             latency_ms=latency_ms,
-            attempts=self._attempts,
+            attempts=attempts,
         )
         self.ledger.record(model, result.prompt_tokens, result.completion_tokens, cost, latency_ms)
         logger.info(

@@ -1,5 +1,6 @@
 """LLM layer with fakes: retries, fallback, Gemini throttle and quota handling, budget stop. No network."""
 
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -82,7 +83,10 @@ class ScriptedCompletion:
 
 def make(tmp_path: Path, script: list[Any], **overrides: Any) -> tuple[LLMClient, ScriptedCompletion, FakeTime]:
     ft = FakeTime()
-    values: dict[str, Any] = {"llm_primary": PRIMARY, "llm_fallback": FALLBACK, "llm_ledger_path": str(tmp_path / "ledger.jsonl")}
+    values: dict[str, Any] = {
+        "llm_primary": PRIMARY, "llm_fallback": FALLBACK, "llm_ledger_path": str(tmp_path / "ledger.jsonl"),
+        "openrouter_api_key": "o-key", "gemini_api_key": "g-key",
+    }  # fmt: skip
     settings = Settings(_env_file=None, **{**values, **overrides})
     fake = ScriptedCompletion(script, ft)
     client = LLMClient(settings, completion=fake, sleep=ft.sleep, clock=ft.clock)
@@ -125,14 +129,20 @@ async def test_every_call_is_written_to_the_ledger(tmp_path: Path) -> None:
 # ---- backoff and fallback ---------------------------------------------------------------------
 
 
-async def test_429_backs_off_2_4_8_then_falls_back(tmp_path: Path) -> None:
-    client, fake, ft = make(tmp_path, [rate_limit()] * 4 + [reply("from fallback")])
+async def test_429_backs_off_then_falls_back_instead_of_waiting_8_seconds(tmp_path: Path) -> None:
+    client, fake, ft = make(tmp_path, [rate_limit()] * 3 + [reply("from fallback")])
     r = await client.chat([], None)
-    assert ft.sleeps == [2.0, 4.0, 8.0]
-    assert models_called(fake) == [PRIMARY] * 4 + [FALLBACK]
+    assert ft.sleeps == [2.0, 4.0]
+    assert models_called(fake) == [PRIMARY] * 3 + [FALLBACK]
     assert r.model == FALLBACK and r.fell_back
     assert "minute_limit" in (r.fallback_reason or "")
-    assert r.attempts == 5
+    assert r.attempts == 4
+
+
+async def test_without_a_fallback_the_full_2_4_8_backoff_is_waited(tmp_path: Path) -> None:
+    client, _, ft = make(tmp_path, [rate_limit()] * 3 + [reply("fine")], llm_fallback_enabled=False)
+    r = await client.chat([], None)
+    assert ft.sleeps == [2.0, 4.0, 8.0] and r.model == PRIMARY and r.attempts == 4
 
 
 async def test_5xx_recovers_on_retry_without_fallback(tmp_path: Path) -> None:
@@ -157,7 +167,7 @@ async def test_fallback_off_raises_instead_of_switching_model(tmp_path: Path) ->
 
 
 async def test_fallback_also_failing_raises(tmp_path: Path) -> None:
-    client, _, _ = make(tmp_path, [rate_limit()] * 8)
+    client, _, _ = make(tmp_path, [rate_limit()] * 7)
     with pytest.raises(LLMUnavailable):
         await client.chat([], None)
 
@@ -188,7 +198,7 @@ async def test_a_programming_error_is_not_swallowed_by_the_fallback(tmp_path: Pa
 
 
 async def test_gemini_calls_are_throttled_to_12_per_minute(tmp_path: Path) -> None:
-    client, fake, ft = make(tmp_path, [reply() for _ in range(13)], llm_primary=GEMINI)
+    client, fake, ft = make(tmp_path, [reply() for _ in range(13)], llm_primary=GEMINI, llm_fallback_enabled=False)
     for _ in range(12):
         await client.chat([], None)
     assert ft.sleeps == []  # the first 12 go through at once
@@ -216,16 +226,16 @@ async def test_openrouter_calls_are_not_throttled(tmp_path: Path) -> None:
 
 async def test_gemini_minute_429_waits_the_requested_delay_then_succeeds(tmp_path: Path) -> None:
     err = rate_limit("Quota exceeded for GenerateRequestsPerMinutePerProjectPerModel. Please retry in 23.5s.")
-    client, fake, ft = make(tmp_path, [err, reply("ok")], llm_primary=GEMINI)
+    client, fake, ft = make(tmp_path, [err, reply("ok")], llm_primary=GEMINI, llm_fallback_enabled=False)
     r = await client.chat([], None)
     assert ft.sleeps == [24.5] and r.model == GEMINI and not r.fell_back
 
 
 async def test_gemini_minute_429_gives_up_after_two_waits(tmp_path: Path) -> None:
-    err = rate_limit('{"retryDelay": "5s"} PerMinute')
+    err = rate_limit('{"retryDelay": "4s"} PerMinute')
     client, fake, ft = make(tmp_path, [err, err, err, reply("from haiku")], llm_primary=GEMINI)
     r = await client.chat([], None)
-    assert ft.sleeps == [6.0, 6.0]
+    assert ft.sleeps == [5.0, 5.0]
     assert models_called(fake) == [GEMINI, GEMINI, GEMINI, FALLBACK] and r.fell_back
 
 
@@ -254,6 +264,81 @@ async def test_openrouter_calls_use_the_openrouter_key(tmp_path: Path) -> None:
     client, fake, _ = make(tmp_path, [reply()], gemini_api_key="g-key", openrouter_api_key="o-key")
     await client.chat([], None)
     assert fake.calls[0]["api_key"] == "o-key"
+
+
+# ---- one shared client, two free-tier models (the live setup) ---------------------------------
+
+LITE35 = "gemini/gemini-3.5-flash-lite"
+LITE31 = "gemini/gemini-3.1-flash-lite"
+
+
+def live(tmp_path: Path, script: list[Any], **overrides: Any) -> tuple[LLMClient, ScriptedCompletion, FakeTime]:
+    return make(tmp_path, script, llm_primary=LITE35, llm_fallback=LITE31, openrouter_api_key="", **overrides)
+
+
+async def test_a_long_retry_delay_goes_to_the_fallback_at_once(tmp_path: Path) -> None:
+    client, fake, ft = live(tmp_path, [rate_limit("PerMinute retry in 23s"), reply("from 3.1")])
+    r = await client.chat([], None)
+    assert ft.sleeps == [] and models_called(fake) == [LITE35, LITE31] and r.fell_back
+
+
+async def test_a_short_retry_delay_is_waited(tmp_path: Path) -> None:
+    client, fake, ft = live(tmp_path, [rate_limit("PerMinute retry in 3s"), reply("ok")])
+    assert (await client.chat([], None)).model == LITE35 and ft.sleeps == [4.0]
+
+
+async def test_a_full_throttle_uses_the_fallback_and_each_model_has_its_own(tmp_path: Path) -> None:
+    client, fake, ft = live(tmp_path, [reply() for _ in range(25)])
+    for _ in range(24):
+        await client.chat([], None)
+    assert ft.sleeps == [] and models_called(fake) == [LITE35] * 12 + [LITE31] * 12
+    await client.chat([], None)  # both are full now: wait for the primary instead of switching
+    assert ft.sleeps == [60.0] and models_called(fake)[-1] == LITE35
+
+
+async def test_a_used_up_daily_quota_is_remembered_for_a_while(tmp_path: Path) -> None:
+    daily = rate_limit("GenerateRequestsPerDayPerProjectPerModel-FreeTier")
+    client, fake, ft = live(tmp_path, [daily, reply(), reply(), reply()], llm_daily_quota_cooldown_s=600)
+    for _ in range(2):
+        assert (await client.chat([], None)).model == LITE31
+    assert models_called(fake) == [LITE35, LITE31, LITE31]  # the second message never tried 3.5
+    ft.now += 601
+    assert (await client.chat([], None)).model == LITE35
+
+
+async def test_both_quotas_used_up_is_unavailable_without_any_request(tmp_path: Path) -> None:
+    daily = rate_limit("per day quota")
+    client, fake, _ = live(tmp_path, [daily, daily])
+    for _ in range(2):
+        with pytest.raises(LLMUnavailable):
+            await client.chat([], None)
+    assert len(fake.calls) == 2
+
+
+async def test_two_calls_at_once_count_their_own_attempts(tmp_path: Path) -> None:
+    async def completion(**kwargs: Any) -> Any:
+        await asyncio.sleep(0)
+        if kwargs["messages"] == ["slow"] and not seen:
+            seen.append(1)
+            raise server_error()
+        return reply()
+
+    seen: list[int] = []
+    client, _, _ = make(tmp_path, [])
+    client._completion = completion
+    slow, fast = await asyncio.gather(client.chat(["slow"], None), client.chat(["fast"], None))  # type: ignore[list-item]
+    assert (slow.attempts, fast.attempts) == (2, 1)
+
+
+@pytest.mark.parametrize("key", ["", "unset", " UNSET "])
+async def test_openrouter_is_never_called_without_a_key(tmp_path: Path, key: str) -> None:
+    client, fake, _ = make(tmp_path, [rate_limit("per day")], llm_primary=GEMINI, openrouter_api_key=key)
+    with pytest.raises(LLMUnavailable):  # the OpenRouter fallback is skipped
+        await client.chat([], None)
+    assert models_called(fake) == [GEMINI]
+    client2, fake2, _ = make(tmp_path, [reply("ok")], llm_fallback=GEMINI, openrouter_api_key=key)
+    assert (await client2.chat([], None)).model == GEMINI  # and a keyless OpenRouter primary is skipped
+    assert models_called(fake2) == [GEMINI]
 
 
 # ---- budget -----------------------------------------------------------------------------------

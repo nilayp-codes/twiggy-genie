@@ -55,7 +55,8 @@ class Settings(BaseSettings):
     llm_fallback_enabled: bool = True  # evals switch it off so a fallback cannot hide a primary failure
     llm_reasoning_effort: str = "minimal"  # "none" is refused by Flash-Lite; minimal gave 0 reasoning tokens
     llm_timeout_s: float = 60.0
-    gemini_requests_per_min: int = 12  # free tier allows 15; keep 3 spare
+    gemini_requests_per_min: int = 12  # per model; the free tier allows 15, keep 3 spare
+    llm_daily_quota_cooldown_s: float = 1800.0  # after "daily quota used up", leave that model alone this long
     llm_budget_stop_usd: float = 1.80  # OpenRouter project budget is $2; stop before it
     llm_ledger_path: str = ".llm_ledger.jsonl"  # gitignored; one JSON line per LLM call
 
