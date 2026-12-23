@@ -209,7 +209,13 @@ Changed 2026-12-23, after the first real-model run of this decision (prompt `gen
 - Item 2: the count line is no longer kept in the history (the model copied it back). Under code's own question the count does not also ask to narrow.
 - New: code writes rating and spice when details are asked for (a prompt line made the model add them everywhere); code asks "which one should I order?" when an order request got only a list (the prompt alone did not); code says a named cuisine is missing when the search shows it and the reply does not.
 - The eval scorer reads the raw reply as well, so hiding ids on screen does not hide an invented id from it.
+
+Changed again 2026-12-23 (D-34 session), item 5: "make it two" no longer switches to English. A message in Latin letters counts as English only if it is a sentence (3 words or more with a word such as "you", "what", "can", "want", "something", or 6 words or more; dish names are at most 4). Edits and dish names keep the conversation's language. Also: the history's preview note is stripped from the model's words (real Gemini wrote it back once).
 Alternatives to the new code text: more prompt lines, each of which would have been tuned to one eval sentence.
+
+## D-34 · The web chat paces what it shows; rows, tracker, zero · 2026-12-23
+Decision: all motion is in the browser, with CSS keyframes and one small pure pacing function (`lib/pacing.ts`); no animation library. The stream and the server are unchanged. A reply is typed only after it has arrived (already grounding-checked), in 1 to 3 s; tool steps show "running" at least 200 ms for the first three (at most 0.6 s added); preview and order cards wait for the words. Only items created by a message sent on this screen are `fresh`, and only fresh items animate. A watched reply keeps its step list open (a saved one is folded), because folding it under the reader moved the text. An order reply is not typed: the order card replaces its words, so typing them first would only delay the card. Option rows parse only the server's exact line, need numbers 1..n, and send "option N"; only the newest list is active. A one-glyph copy of Atkinson's zero without the slash is committed under OFL. jsdom was added (tests only) to test tapping, skipping and card order.
+Alternatives: passing the model's token stream through (text the check would cut could reach the screen, D-31); Framer Motion or similar (weight for six small effects); typing the order text before the card (slower, then a jump when it is replaced); changing fonts or a system font for digits (different on every device).
 
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.

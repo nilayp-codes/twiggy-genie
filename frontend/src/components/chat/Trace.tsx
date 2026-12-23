@@ -16,10 +16,11 @@ export function Dots() {
   );
 }
 
-function StepLine({ step, fresh }: { step: Step; fresh: boolean }) {
-  const pop = fresh ? "pop" : "";
+/** `fresh`: the watched shape. `moving`: still the newest reply, so it may animate. */
+function StepLine({ step, fresh, moving }: { step: Step; fresh: boolean; moving: boolean }) {
+  const pop = moving ? "pop" : "";
   return (
-    <li className={`flex gap-2 ${fresh ? "rise" : ""}`}>
+    <li className={`flex gap-2 ${moving ? "rise" : ""}`}>
       <span className="mt-0.5 grid size-5 shrink-0 place-items-center">
         {step.status === "running" && <Dots />}
         {step.status === "ok" && <CheckIcon className={`size-4 text-leaf ${pop}`} />}
@@ -51,7 +52,7 @@ export function Trace({ steps, working, born }: { steps: Step[]; working: boolea
       </summary>
       <div role={fresh ? "status" : undefined} className="ml-2 border-l-2 border-turmeric pl-3">
         <ol className="space-y-1.5">
-          {steps.map((step, i) => <StepLine key={i} step={step} fresh={fresh} />)}
+          {steps.map((step, i) => <StepLine key={i} step={step} fresh={fresh} moving={born} />)}
         </ol>
       </div>
     </details>
