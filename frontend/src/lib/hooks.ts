@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { getToken } from "./session";
 
@@ -34,4 +34,43 @@ export function useSlow(pending: boolean, ms = 3000): boolean {
     };
   }, [pending, ms]);
   return pending && slow;
+}
+
+const NEAR_BOTTOM_PX = 80;
+
+/**
+ * Keeps a scrolling box at its newest end while its content grows (streamed text, a card that loads
+ * after a reload), unless the reader has scrolled up. `box` goes on the scroller, whose first child
+ * holds the content.
+ */
+export function useStickToBottom() {
+  const box = useRef<HTMLDivElement>(null);
+  const pinned = useRef(true);
+
+  useEffect(() => {
+    const el = box.current;
+    if (!el?.firstElementChild) return;
+    const onScroll = () => (pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < NEAR_BOTTOM_PX);
+    // Opening a trace is reading, not waiting for more: do not jump away from it.
+    const onClick = (event: Event) => {
+      if ((event.target as Element).closest("summary")) pinned.current = false;
+    };
+    const observer = new ResizeObserver(() => {
+      if (pinned.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el.firstElementChild);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    el.addEventListener("click", onClick);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("scroll", onScroll);
+      el.removeEventListener("click", onClick);
+    };
+  }, []);
+
+  /** After the reader sends something, follow again. */
+  const pin = useCallback(() => {
+    pinned.current = true;
+  }, []);
+  return { box, pin };
 }

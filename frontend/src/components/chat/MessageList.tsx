@@ -1,7 +1,5 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-
 import { OrderCard, PreviewCard } from "@/components/chat/Cards";
 import { Prose } from "@/components/chat/Prose";
 import { Dots, Trace } from "@/components/chat/Trace";
@@ -42,14 +40,9 @@ function Reply({ item, open, waking, onYes, onChange }: ReplyProps) {
 }
 
 export function MessageList({ state, onYes, onChange }: Actions & { state: ChatState }) {
-  const end = useRef<HTMLDivElement>(null);
   // "sending" lasts until the server's first answer: that long a wait means it was asleep.
   const waking = useSlow(state.phase === "sending");
   const last = state.items.at(-1);
-
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [state.items]);
 
   return (
     <div className="space-y-4">
@@ -71,7 +64,6 @@ export function MessageList({ state, onYes, onChange }: Actions & { state: ChatS
       <p role="status" className="sr-only">
         {state.phase === "idle" && last?.kind === "assistant" ? last.text : ""}
       </p>
-      <div ref={end} />
     </div>
   );
 }

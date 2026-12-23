@@ -13,7 +13,7 @@ import { EmptyChat } from "@/components/chat/EmptyChat";
 import { MessageList } from "@/components/chat/MessageList";
 import { BagIcon, ChatsIcon, CrossIcon } from "@/components/icons";
 import { Modal } from "@/components/Modal";
-import { useSignedIn, useSlow } from "@/lib/hooks";
+import { useSignedIn, useSlow, useStickToBottom } from "@/lib/hooks";
 import { useChat } from "@/lib/useChat";
 import type { Cart } from "@/lib/types";
 
@@ -46,20 +46,25 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
   const { state, opening } = chat;
   const openingSlow = useSlow(opening);
   const busy = state.phase !== "idle" || opening;
+  const { box, pin } = useStickToBottom();
+  const submit = (text: string) => {
+    pin();
+    void chat.submit(text);
+  };
   return (
     <main id="main" className="flex min-w-0 flex-1 flex-col">
       <h1 className="sr-only">Chat with Genie</h1>
-      <div className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6">
+      <div ref={box} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-6">
         <div className="mx-auto max-w-2xl">
           {opening && <p role="status" className="text-muted">{openingSlow ? "Waking up the kitchen…" : "Opening the chat…"}</p>}
-          {!opening && state.items.length === 0 && <EmptyChat profile={chat.profile} onPick={chat.submit} />}
-          <MessageList state={state} onYes={() => chat.submit("yes")} onChange={() => input.current?.focus()} />
+          {!opening && state.items.length === 0 && <EmptyChat profile={chat.profile} onPick={submit} />}
+          <MessageList state={state} onYes={() => submit("yes")} onChange={() => input.current?.focus()} />
         </div>
       </div>
       <div className="px-3 pt-1 pb-2 sm:px-6">
         <div className="mx-auto max-w-2xl">
           {state.notice && <p role="alert" className="notice mb-2">{state.notice}</p>}
-          <Composer value={chat.draft} onChange={chat.setDraft} onSend={() => chat.submit(chat.draft)}
+          <Composer value={chat.draft} onChange={chat.setDraft} onSend={() => submit(chat.draft)}
             busy={busy} profile={chat.profile} inputRef={input} />
         </div>
       </div>

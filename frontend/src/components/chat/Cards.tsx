@@ -41,10 +41,10 @@ export function PreviewCard({ data, open, onYes, onChange }: PreviewProps) {
   const { preview, notes } = data;
   const warnings = [...notes, ...preview.warnings];
   return (
-    <section aria-label="Order preview" className={`card rise overflow-hidden ${open ? "border-leaf shadow-raised" : ""}`}>
+    <div role="group" aria-label="Order preview" className={`card rise overflow-hidden ${open ? "border-leaf shadow-raised" : ""}`}>
       <header className="border-b border-line bg-leaf-soft px-4 py-2">
         <p className="text-xs font-bold tracking-wide text-leaf-deep uppercase">Order preview · not placed yet</p>
-        <h3 className="text-lg font-bold break-words">{preview.restaurant_name}</h3>
+        <h2 className="text-lg font-bold break-words">{preview.restaurant_name}</h2>
       </header>
       <div className="px-4 py-3">
         <ItemList items={preview.items} />
@@ -58,15 +58,15 @@ export function PreviewCard({ data, open, onYes, onChange }: PreviewProps) {
           <p className="notice mt-3">Above ₹2,000: Genie will ask once more before placing it.</p>
         )}
         {open ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            <button type="button" className="btn-primary flex-1" onClick={onYes}>Yes, place order</button>
-            <button type="button" className="btn-secondary flex-1" onClick={onChange}>Change something</button>
+          <div className="mt-4 grid gap-2 sm:grid-cols-2">
+            <button type="button" className="btn-primary" onClick={onYes}>Yes, place order</button>
+            <button type="button" className="btn-secondary" onClick={onChange}>Change something</button>
           </div>
         ) : (
           <p className="mt-3 text-sm text-muted">This preview is closed.</p>
         )}
       </div>
-    </section>
+    </div>
   );
 }
 
@@ -83,9 +83,9 @@ export function OrderCard({ id, initial, fallback }: { id: string; initial?: Ord
   if (!order) return fallback;
   const cancelled = order.status === "CANCELLED";
   return (
-    <section aria-label={cancelled ? "Cancelled order" : "Placed order"} className="card rise overflow-hidden">
+    <div role="group" aria-label={cancelled ? "Cancelled order" : "Placed order"} className="card rise overflow-hidden">
       <header className={`px-4 py-3 ${cancelled ? "bg-chili-soft" : "bg-leaf text-on-leaf"}`}>
-        <h3 className="text-xl font-bold">{cancelled ? "Order cancelled" : "Order placed"}</h3>
+        <h2 className="text-xl font-bold">{cancelled ? "Order cancelled" : "Order placed"}</h2>
         <p className="text-sm break-words">
           {order.restaurant_name} · {order.status.replace(/_/g, " ").toLowerCase()}
         </p>
@@ -95,6 +95,6 @@ export function OrderCard({ id, initial, fallback }: { id: string; initial?: Ord
         <Totals total={order.total} eta={order.eta_min} address={order.delivery_address} />
         <p className="mt-2 text-xs break-all text-muted">Order id {order.order_id}</p>
       </div>
-    </section>
+    </div>
   );
 }

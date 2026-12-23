@@ -30,6 +30,8 @@ export function errorFrom(status: number, body: unknown): ApiError {
   );
 }
 
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /** Messages to show next to form fields. */
 export function fieldProblems(error: ApiError): FieldProblem[] {
   if (error.code === "EMAIL_TAKEN") return [{ field: "email", message: error.message }];
@@ -38,7 +40,7 @@ export function fieldProblems(error: ApiError): FieldProblem[] {
   if (!Array.isArray(problems)) return [];
   return (problems as { field: string; problem: string }[]).map((p) => ({
     field: p.field.split(".")[0] ?? "",
-    message: p.problem.replace(/^Value error, /, ""),
+    message: sentence(p.problem.replace(/^Value error, /, "")),
   }));
 }
 
