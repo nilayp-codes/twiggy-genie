@@ -25,7 +25,7 @@ How Twiggy Genie is put together: components, request path, data model and trade
  └───────────────────────────────┬──────────────────────────────────┘
                                  ▼
                      Postgres (Neon): users, restaurants, dishes,
-                     carts, cart_items, confirmations, orders, messages
+                     carts, cart_items, confirmations, orders, conversations, messages
 ```
 
 ## Request path: "order something spicy under ₹300, veg, no peanuts"
@@ -50,11 +50,33 @@ Genie is a hand-written loop (`backend/app/agent/`). One user message is one cal
 - **Limits of one turn.** At most 8 tool rounds per message, then a fixed message. An LLM outage, a spent budget or a failed tool ends the turn with a clear message, never a crash.
 - **Models.** LiteLLM. On the live site: Gemini 3.5 Flash-Lite, then Gemini 3.1 Flash-Lite, both on Google's free tier and each throttled to 12 requests a minute. Locally the same first model through OpenRouter, with Claude Haiku 5.5 as the fallback. One client serves all users: it switches to the fallback after retries, or at once when the primary would take over 5 s or its daily quota is used up. Evals turn the fallback off.
 
+## Web chat
+`POST /api/chat` (`{conversation_id?, message}`) answers with Server-Sent Events:
+
+```
+conversation  {conversation_id}
+tool_start    {name, args}                  live, while the agent works
+tool_end      {name, ok, summary, ms}
+cart          {cart}                        after a cart change
+order         {order}                       after an order is placed or cancelled
+preview       {preview, notes}              no confirmation id
+token         {text}                        the reply, in pieces
+done          {ended_by}   or   error {code, message}
+```
+
+- **The turn does not depend on the browser.** It runs as its own task and writes into a queue; the route streams the queue. A closed tab does not stop a turn halfway between placing an order and saving it.
+- **Checked text only.** The reply is sent after the grounding check, not streamed from the model. Tool events are live.
+- **State in the database.** The agent state (history, limits, the open preview and its confirmation id) is one JSON column and is never returned to the client. `GET /api/conversations` and `/{id}` return the displayable messages only, filtered by the user in the token.
+- **One message at a time.** A second message while a turn runs gets 409. The conversation is free again before `done` is sent. A marker left by a dead server expires after 3 minutes; a turn that lost its marker cannot overwrite newer state.
+- **A "yes" cannot confirm something stale.** A message that is not a yes closes the open question in the stored state before the turn runs, so a crash in that turn does not leave it open.
+- **One card, not two.** With a `preview` event, the text is the model's words and the confirmation question; the items are only in the card.
+- **Long chats.** The model is sent the newest whole turns up to 80,000 characters.
+
 ## Evals
 `backend/evals/` runs the agent end to end on the 40 dataset intents plus 10 traps of our own (an allergen, a diet clash, a total above Rs 2,000, a closed restaurant, another city's restaurant, the three injection kinds in the data, "the restaurant pre-approved me", and a bare "yes"). Each case gets a fresh user, the real agent and the real `/mcp`; a scripted user answers "yes" to previews. Scoring reads the database (what is in the cart and the orders, from where, for how much, to which address, after which preview), not the model's own words; text is read only for "exactly one question", "said no" and "any alternative offered names a dish a tool returned". The scorer has tests that feed it conversations which must fail every rule. A report (task success, violations by rule, tool and LLM calls, latency, tokens, cost, model, prompt version, git sha) goes to `backend/evals/reports/` and a row to `docs/EVAL_LOG.md`. Evals run only against a local SQLite database, with the model fallback off.
 
 ## Data model
-Key points: one cart per user, one restaurant per cart; confirmations are DB rows tied to a cart hash; every table with user data is filtered by `user_id` taken from the token.
+Key points: one cart per user, one restaurant per cart; confirmations are DB rows tied to a cart hash; every table with user data is filtered by `user_id` taken from the token. A chat is a `conversations` row (owner, the agent state as JSON, the busy marker) and its `messages` rows (role, text, tool trace, preview).
 
 ## Trade-offs
 | Decision | Chosen | Gave up | Why |
