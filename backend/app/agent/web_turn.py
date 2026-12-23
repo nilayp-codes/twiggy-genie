@@ -187,8 +187,17 @@ def _still_waiting(result: TurnResult) -> bool:
 Last = tuple[str, dict[str, Any]]  # the final event, sent once the conversation is free again
 
 
+def _name_the_order(trace: list[ToolTrace], order_id: str | None) -> None:
+    """place_order is called with a confirmation id, so its trace does not say which order it made.
+    A reload needs that to draw the order card again."""
+    for step in trace:
+        if order_id and step.name == "place_order" and step.ok:
+            step.args = {**step.args, "order_id": order_id}
+
+
 async def _answer(turn: WebTurn, watcher: _Watcher, result: TurnResult, send: Send) -> Last:
     _log_usage(turn, result)
+    _name_the_order(watcher.trace, result.placed_order_id)
     for order_id in (result.placed_order_id, result.cancelled_order_id):
         if order_id:
             await _send_view(send, "order", _read_order, turn.user_id, order_id)

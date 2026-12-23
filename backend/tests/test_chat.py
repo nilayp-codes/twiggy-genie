@@ -239,6 +239,14 @@ def test_order_by_chat_events_reload_and_no_secrets(server: Server) -> None:
     assert ids and not any(i in everything for i in ids)
 
 
+def test_the_saved_trace_names_the_order_so_a_reload_can_show_it(server: Server) -> None:
+    token = new_token(server)
+    cid = previewed(server, token)
+    order_id = of(chat(server, token, "yes", cid), "order")[0]["order"]["order_id"]
+    last = httpx2.get(f"{server.url}/api/conversations/{cid}", headers=auth(token), timeout=30).json()["messages"][-1]
+    assert [(t["name"], t["args"].get("order_id")) for t in last["tools"]] == [("place_order", order_id)]
+
+
 def test_a_cancelled_order_is_sent_as_an_order_event(server: Server) -> None:
     token = new_token(server)
     cid = previewed(server, token)
