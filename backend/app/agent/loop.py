@@ -39,6 +39,8 @@ NO_ANSWER_CODES = frozenset({"TOOL_TIMEOUT", "TOOL_UNAVAILABLE"})
 logger = logging.getLogger(__name__)
 PREVIEW_MARKER = "[The system then showed the user the order preview and asked for their confirmation.]"
 CANCEL_MARKER = "[The system then asked the user to confirm the cancellation.]"
+# The model sees those markers in its history and sometimes writes one back (seen on Gemini).
+_COPIED_MARKER = re.compile(r"[ \t]*\[\s*The system [^\]]*\]")
 # Tools that are held back when the user only asked to see dishes ("options dikhao").
 SHOW_BLOCKED = CART_CHANGING | {"preview_order"}
 # The model repeating a budget warning that the preview card already carries.
@@ -396,6 +398,7 @@ class Genie:
     def _tidy(self, st: ConversationState, ctx: _Turn, text: str, *, preview_asked: bool, code_asks: bool, for_history: bool) -> str:
         """The model's words made true to the tools: option lines and the match count written by code,
         nothing repeated that the preview card already says."""
+        text = _COPIED_MARKER.sub("", text).strip()
         if preview_asked and ctx.choice:
             return ""  # the user chose the dish: the preview confirms it, without an invented reason
         text, listed = listing.format_options(text, st, allergens_asked=ctx.allergens_asked, details=ctx.details_asked)

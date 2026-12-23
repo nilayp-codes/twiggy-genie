@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.agent import gate, grounding, listing, reading, render
 from app.agent.mcp_client import ToolResult
+from app.agent.loop import CANCEL_MARKER, PREVIEW_MARKER
 from app.agent.state import ConversationState, SeenDish
 from app.agent.web_turn import chunks
 from app.services.cart import add_to_cart
@@ -731,3 +732,12 @@ async def test_a_budget_warning_on_the_card_is_not_repeated_by_the_model() -> No
     result = await rig.say("order pav bhaji under 100")
     assert result.text.count("budget") == 1 and "Heads up: Rs 138, over your Rs 100 budget" in result.text
     assert result.text.startswith("I picked the Pav Bhaji.\n\nOrder preview")
+
+
+@pytest.mark.parametrize("marker", [PREVIEW_MARKER, CANCEL_MARKER])
+async def test_a_history_marker_the_model_writes_back_is_not_shown(marker: str) -> None:
+    rig = await _previewed()
+    rig.script(call(("update_cart_item", {"dish_id": "D2710", "qty": 2})), call(("preview_order", {})), say(marker))
+    changed = await rig.say("make it two")
+    assert "[The system" not in changed.text and "[The system" not in (changed.card_text or "")
+    assert rig.state.messages[-1]["content"] == PREVIEW_MARKER  # once, written by code
