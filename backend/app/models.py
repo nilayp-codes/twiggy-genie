@@ -138,3 +138,33 @@ class Order(Base):
     cancelled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
     # UNIQUE: even if two place_order calls race past every check, only one order per confirmation.
     confirmation_id: Mapped[str] = mapped_column(ForeignKey("confirmations.id"), unique=True)
+
+
+class Conversation(Base):
+    """One chat. `state` is the agent's ConversationState as JSON: it holds the open confirmation id, so
+    it stays on the server. `busy_at` marks a turn in progress (one message at a time)."""
+
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(80), default="")
+    state: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    busy_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    busy_token: Mapped[str | None] = mapped_column(String(32), default=None)  # who holds the marker
+
+
+class Message(Base):
+    """What a reload shows: the user's words and Genie's reply with its tool trace and preview."""
+
+    __tablename__ = "messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    conversation_id: Mapped[str] = mapped_column(ForeignKey("conversations.id"), index=True)
+    role: Mapped[str] = mapped_column(String(10))  # user | assistant
+    text: Mapped[str] = mapped_column(Text)
+    tools: Mapped[list[dict[str, Any]]] = mapped_column(JSON, default=list)
+    preview: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)  # never holds a confirmation id
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)

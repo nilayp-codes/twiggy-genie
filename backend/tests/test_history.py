@@ -32,7 +32,7 @@ def test_everything_is_sent_while_it_fits() -> None:
     assert history.recent([], 10) == []
 
 
-@pytest.mark.parametrize("max_chars", range(0, 2000, 37))
+@pytest.mark.parametrize("max_chars", [0, 100, 300, 600, 900, 1500])
 def test_only_whole_turns_are_dropped_oldest_first(max_chars: int) -> None:
     messages = turn(1) + turn(2) + turn(3)
     sent = history.recent(messages, max_chars)

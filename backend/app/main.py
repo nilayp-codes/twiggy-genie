@@ -7,11 +7,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.agent.llm import LLMClient
+from app.agent.mcp_client import McpToolClient
+from app.agent.web_turn import ChatRuntime
 from app.config import get_settings
 from app.db import init_db
 from app.mcp_server import create_mcp_app
 from app.ratelimit import RateLimiter
-from app.routes import auth, cart, eval_token, health, orders, profile, restaurants
+from app.routes import auth, cart, chat, eval_token, health, orders, profile, restaurants
 from app.routes.errors import install_error_handlers
 from app.seed import seed_if_empty
 
@@ -20,7 +23,10 @@ logging.basicConfig(level=logging.INFO)  # so the startup seed's timing line sho
 
 
 def create_app() -> FastAPI:
+    settings = get_settings()
     mcp, mcp_app = create_mcp_app()
+    # One LLM client for every user: the request throttle and the quota memory must be shared.
+    runtime = ChatRuntime(llm=LLMClient(settings), tool_client=McpToolClient)
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -29,9 +35,11 @@ def create_app() -> FastAPI:
         # A mounted sub-app's own lifespan never runs, so we start the session manager here.
         async with mcp.session_manager.run():
             yield
+            await runtime.drain(20.0)  # let running chat turns save before the server goes
 
-    settings = get_settings()
     app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
+    app.state.chat = runtime
+    app.state.chat_limiter = RateLimiter(settings.rate_limit_chat_per_min)
     app.state.auth_limiter = RateLimiter(settings.rate_limit_auth_per_min)
     app.state.eval_limiter = RateLimiter(settings.rate_limit_eval_token_per_min)
     app.add_middleware(
@@ -42,7 +50,7 @@ def create_app() -> FastAPI:
     )
     install_error_handlers(app)
 
-    for module in (health, eval_token, auth, profile, restaurants, cart, orders):
+    for module in (health, eval_token, auth, profile, restaurants, cart, orders, chat):
         app.include_router(module.router)
     app.mount("/", mcp_app)  # last: Mount("/") matches every path, so routes above go first
     return app

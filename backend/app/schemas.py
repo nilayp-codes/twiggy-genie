@@ -5,7 +5,7 @@ import re
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, StringConstraints, model_validator
 
 from app.allergens import normalise_allergens
 from app.cities import CITY_CENTRES, normalise_city
@@ -341,3 +341,41 @@ class PlaceOrderRequest(BaseModel):
 
     confirmation_id: str | None = None  # optional on purpose: the service answers CONFIRMATION_REQUIRED
     confirm_high_value: bool = False
+
+
+# ---- Chat.
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    conversation_id: str | None = Field(default=None, max_length=36)  # None starts a new conversation
+    message: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
+
+
+class ToolTrace(BaseModel):
+    name: str
+    args: dict[str, Any]
+    ok: bool
+    ms: int
+    summary: str
+
+
+class MessageView(BaseModel):
+    id: int
+    role: str
+    text: str
+    tools: list[ToolTrace]
+    preview: dict[str, Any] | None
+    created_at: datetime
+
+
+class ConversationSummary(BaseModel):
+    id: str
+    title: str
+    updated_at: datetime
+    busy: bool  # a reply is still being written
+
+
+class ConversationDetail(ConversationSummary):
+    messages: list[MessageView]
