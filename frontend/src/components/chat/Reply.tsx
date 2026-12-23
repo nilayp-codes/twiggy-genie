@@ -49,14 +49,14 @@ export function Reply({ item, open, pickable, waking, onYes, onChange, onPick }:
         {hasOrder && done && orderIds.map((id) => (
           <OrderCard key={id} id={id} initial={live.get(id)} fresh={item.fresh} fallback={<Prose blocks={blocks} />} />
         ))}
-        {!hasOrder && shown.length > 0 && (
+        {!hasOrder && item.text && shown.length > 0 && (
           // hidden from screen readers while it types: they get the whole reply once (MessageList)
           <div aria-hidden={typing || undefined}>
             <Prose blocks={shown} caret={typing} active={pickable && done} onPick={onPick} />
           </div>
         )}
         {/* Its space stays when the typing ends, so nothing below moves; a card takes its place. */}
-        {item.fresh && !reduced && !hasOrder && blocks.length > 0 && !(done && item.preview) && (
+        {item.fresh && !reduced && !hasOrder && item.text && !(done && item.preview) && (
           <button type="button" onClick={showAll}
             className={`text-link relative block text-xs text-link after:absolute after:-inset-3 ${typing ? "" : "invisible"}`}>
             Show all

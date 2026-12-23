@@ -32,7 +32,8 @@ function Tracker({ status }: { status: string }) {
               <span className={`block h-full origin-left bg-leaf transition-transform duration-500 ${i <= at ? "scale-x-100" : "scale-x-0"}`} />
             </span>
           )}
-          <span aria-hidden="true" className={`relative grid size-5 place-items-center rounded-full border-2 text-on-leaf transition-colors duration-500 ${i <= at ? "border-leaf bg-leaf" : "border-edge bg-card"}`}>
+          {/* z-10: the next step's connector starts at this circle's centre and must pass under it */}
+          <span aria-hidden="true" className={`relative z-10 grid size-5 place-items-center rounded-full border-2 text-on-leaf transition-colors duration-500 ${i <= at ? "border-leaf bg-leaf" : "border-edge bg-card"}`}>
             {i <= at && <CheckIcon className="size-3" />}
           </span>
           <span className={i === at ? "font-bold text-leaf-deep" : "text-muted"}>{i === 0 ? "Placed" : label}</span>
