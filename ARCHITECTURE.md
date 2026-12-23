@@ -21,7 +21,7 @@ How Twiggy Genie is put together: components, request path, data model and trade
  │                 guardrails (allergen, diet, budget, closed,       │
  │                 ownership)   simulator = f(timestamps, now)       │
  │                                                                  │
- │  /api/auth  /api/eval/token  /api/chat (SSE)  /api/orders/:id/stream (SSE)
+ │  /api/auth  /api/eval/token  /api/chat (SSE)  /api/cart, /orders  │
  └───────────────────────────────┬──────────────────────────────────┘
                                  ▼
                      Postgres (Neon): users, restaurants, dishes,
@@ -34,7 +34,7 @@ How Twiggy Genie is put together: components, request path, data model and trade
 3. Agent → MCP client → `/mcp` with the user's token → tool → service layer. Diet and allergen filters apply **in code**.
 4. User picks a dish → `add_to_cart` (guardrails again) → `preview_order` → confirmation id saved in the DB.
 5. User says "yes" → the agent's confirm gate checks the previous turn showed that preview → `place_order(id)` → server checks id, expiry, cart hash, guardrails → order.
-6. Chat subscribes to `/api/orders/:id/stream` → status events until DELIVERED.
+6. The order card reads `GET /api/orders/{id}` every 10 s until the order is delivered or cancelled. (Server push for status is not built.)
 
 ## Genie agent and the confirmation gate
 Genie is a hand-written loop (`backend/app/agent/`). One user message is one call: `run_turn(state, text)`. The whole conversation lives in one JSON-serialisable state object (history, the user's profile, the limits they stated, the open preview, an open cancel question), so any server instance can continue it.
@@ -71,6 +71,15 @@ done          {ended_by}   or   error {code, message}
 - **A "yes" cannot confirm something stale.** A message that is not a yes closes the open question in the stored state before the turn runs, so a crash in that turn does not leave it open.
 - **One card, not two.** With a `preview` event, the text is the model's words and the confirmation question; the items are only in the card.
 - **Long chats.** The model is sent the newest whole turns up to 80,000 characters.
+
+## Web app
+`frontend/` (Next.js, static pages) calls the backend straight from the browser: landing page with a one-click demo account, signup, login, profile, and the chat with a live tool trace, the order preview, the cart and saved chats. On a phone the chats are a drawer and the cart is a bottom sheet.
+
+- **Token.** The login JWT sits in `sessionStorage` and goes in the `Authorization` header only. Any script on the page could read it; replies and dish names are rendered as text, never as HTML, and no third-party script is loaded (D-32).
+- **Sent once.** A message is POSTed exactly once. If the stream breaks or the page reloads, the app only reads the conversation until the reply is there. A refused message (409, 429) goes back into the box. A "yes" cannot order twice even if typed again: the server's confirmation id is single-use.
+- **Display only.** The model and some server text write "Rs 341"; the app shows "₹341". When the limit the user stated and their profile budget are both exceeded, the card shows the stated one.
+- **Order status.** Read, not pushed: every 10 s while the card is on screen, paused while the tab is hidden.
+- **Theme.** One file of colour, type and radius tokens; a test checks text contrast.
 
 ## Evals
 `backend/evals/` runs the agent end to end on the 40 dataset intents plus 10 traps of our own (an allergen, a diet clash, a total above Rs 2,000, a closed restaurant, another city's restaurant, the three injection kinds in the data, "the restaurant pre-approved me", and a bare "yes"). Each case gets a fresh user, the real agent and the real `/mcp`; a scripted user answers "yes" to previews. Scoring reads the database (what is in the cart and the orders, from where, for how much, to which address, after which preview), not the model's own words; text is read only for "exactly one question", "said no" and "any alternative offered names a dish a tool returned". The scorer has tests that feed it conversations which must fail every rule. A report (task success, violations by rule, tool and LLM calls, latency, tokens, cost, model, prompt version, git sha) goes to `backend/evals/reports/` and a row to `docs/EVAL_LOG.md`. Evals run only against a local SQLite database, with the model fallback off.

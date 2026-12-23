@@ -186,6 +186,12 @@ Alternatives: run the turn inside the request (a disconnect cancels it, possibly
 Known limits: a server restart during a turn loses that reply (shutdown waits up to 20 s, and by then tool calls to our own `/mcp` may already be refused); the state row grows with a very long chat.
 Memory on the live free instance (512 MB), read from `/health` on 2026-12-23: 366 MB after startup, about 424 MB once chat turns have run. LiteLLM is loaded at startup, so there is little headroom for another heavy dependency.
 
+## D-32 · Web app: token storage, no automatic resend, one light theme · 2026-12-23
+Token: the login JWT is kept in `sessionStorage` (`frontend/src/lib/session.ts`). It survives a reload, is gone when the tab closes, and is sent only as an `Authorization` header, never in a URL or a cookie (so another site cannot make the browser send it). Risk accepted: any script running on the page can read it, it stays valid for 7 days, and logging out only forgets it in that tab (there is no server-side revocation). What limits it: replies and dish names are rendered as React text, never as HTML; no third-party script is loaded; fonts are served from our own site. No Content-Security-Policy header is set yet.
+No automatic resend: a chat message is POSTed exactly once (`lib/turn.ts`). If the stream breaks, the page is reloaded or the server restarts, the app only reads the saved conversation until no reply is being written. If the message never arrived, or the server refused it (409, 429), the text goes back into the box for the person to send. Only reads are repeated: the reply while it is being written, and an order's status (every 10 s until delivered or cancelled, paused in a hidden tab).
+Theme: one light theme in `app/theme.css` (curry-leaf green, turmeric, rice paper; Fraunces for headings, Atkinson Hyperlegible for text). Tailwind's own palette and scales are removed, and a test checks text contrast and that components use only theme values.
+Alternatives: an HttpOnly cookie (a script cannot read it, but the site and the API are on different hosts: third-party cookie blocking and CSRF protection to build); `localStorage` (the token outlives the tab); memory only (a reload logs you out); resending a failed message (could order twice if the first try was acted on); a dark mode (every state to design and check twice).
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
