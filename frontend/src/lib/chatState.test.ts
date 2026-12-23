@@ -121,3 +121,18 @@ describe("which preview can be answered", () => {
     expect(isOpenPreview(previewed, "a1", cart([{ ...dosa!, qty: 2 }]))).toBe(false); // changed elsewhere
   });
 });
+
+describe("what may animate", () => {
+  const fresh = (state: ChatState) => state.items.map((i) => i.fresh);
+
+  it("only the message just sent and its reply", () => {
+    const first = run(streaming, event("done"));
+    expect(fresh(first)).toEqual([true, true]);
+    expect(fresh(run(first, { type: "send", text: "again" }))).toEqual([false, false, true, true]);
+  });
+
+  it("nothing in a loaded conversation", () => {
+    const state = run(streaming, { type: "loaded", conversation: conversation([message(1, "user", "a"), message(2, "assistant", "b")]) });
+    expect(fresh(state)).toEqual([false, false]);
+  });
+});
