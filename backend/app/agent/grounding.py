@@ -24,6 +24,7 @@ OFFER = re.compile(
 )
 VARIANT_SUFFIX = re.compile(r"\s*\([^)]*\)\s*$")  # "Kadai Paneer (Large)" -> "Kadai Paneer"
 SHORT_REPLIES = frozenset({"ok", "no", "hi"})  # short but real; anything else under 3 letters ("js", "") is garbage
+NOTE_HEAD = "[System note, not from the user] "  # our rewrite request, sent as a user message
 NO_MATCH_TEXT = "I could not find a suitable match for that. Tell me what you would like and I will look again."
 
 
@@ -66,18 +67,17 @@ def check(text: str, seen_ids: set[str], seen_names: set[str], *, expect_text: b
 
 
 def correction_note(p: Problem) -> str:
-    head = "[System note, not from the user] "
     if p.unknown_ids:
-        return head + (
+        return NOTE_HEAD + (
             f"Your reply named dish id(s) {', '.join(sorted(p.unknown_ids))} that no tool returned in this "
             "conversation. Offer only dishes a tool returned: search again, or leave them out. Write your reply again."
         )
     if p.vague_offer:
-        return head + (
+        return NOTE_HEAD + (
             "Your reply offers or suggests something but names no dish that a tool returned. Search for real "
             "dishes and name one to three of them with their ids, or make no offer. Write your reply again."
         )
-    return head + "Your reply was empty or not a sentence. Answer the user in one or two full sentences."
+    return NOTE_HEAD + "Your reply was empty or not a sentence. Answer the user in one or two full sentences."
 
 
 def drop_sentences(text: str, drop: re.Pattern[str]) -> str:

@@ -19,7 +19,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from app.agent import gate, grounding, render
+from app.agent import gate, grounding, history, render
 from app.agent.budget import BudgetExceeded
 from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
 from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
@@ -71,6 +71,8 @@ class TurnResult(BaseModel):
     tool_calls: list[ToolRecord]
     placed_order_id: str | None = None
     cancelled_order_id: str | None = None
+    # `text` without the rendered preview block, for a screen that draws the preview as its own card.
+    card_text: str | None = None  # None when this turn opened no preview
 
 
 @dataclass
@@ -82,6 +84,7 @@ class _Turn:
     tool_calls: list[ToolRecord] = field(default_factory=list)
     searched: bool = False  # a search_restaurants call already ran in this turn (see _remember_limits)
     preview_text: str | None = None  # the rendered preview + question, to append to the final text
+    preview_question: str = ""  # the question on its own (see TurnResult.card_text)
     cancel_text: str | None = None
     placed_order_id: str | None = None
     cancelled_order_id: str | None = None
@@ -143,9 +146,10 @@ class Genie:
             text, ended = self._close_failed_turn(st, ctx, render.BUSY_TEXT), "llm_down"
         await emit(TextOut(text=text))
         await emit(self._done(ended, ctx))
+        card_text = text.replace(ctx.preview_text, ctx.preview_question) if ctx.preview_text else None
         return TurnResult(
             state=st, text=text, ended_by=ended, llm_calls=ctx.llm_calls, tool_calls=ctx.tool_calls,
-            placed_order_id=ctx.placed_order_id, cancelled_order_id=ctx.cancelled_order_id,
+            placed_order_id=ctx.placed_order_id, cancelled_order_id=ctx.cancelled_order_id, card_text=card_text,
         )  # fmt: skip
 
     # ---- the model's turn -------------------------------------------------------------------
@@ -156,7 +160,8 @@ class Genie:
         corrected = False  # at most one rewrite request per turn (grounding.py)
         for _ in range(self._max_rounds):
             system = build_system_prompt(st.profile, gate.state_note(st))
-            result = await self._llm.chat([{"role": "system", "content": system}, *st.messages], tools, model=self._model)
+            sent = history.recent(st.messages, history.MAX_HISTORY_CHARS)
+            result = await self._llm.chat([{"role": "system", "content": system}, *sent], tools, model=self._model)
             ctx.llm_calls.append(_record(result))
             st.messages.append(dict(result.assistant_message))
             if not result.tool_calls:
@@ -234,7 +239,8 @@ class Genie:
         st.high_value_asked = False
         st.pending_cancel = None  # one open question at a time
         ctx.cancel_text = None
-        ctx.preview_text = f"{render.render_preview(pv, notes)}\n\n{render.preview_question(pv)}"
+        ctx.preview_question = render.preview_question(pv)
+        ctx.preview_text = f"{render.render_preview(pv, notes)}\n\n{ctx.preview_question}"
         return notes
 
     async def _request_cancel(self, st: ConversationState, ctx: _Turn, args: dict[str, Any]) -> str:
