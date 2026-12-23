@@ -192,6 +192,16 @@ No automatic resend: a chat message is POSTed exactly once (`lib/turn.ts`). If t
 Theme: one light theme in `app/theme.css` (curry-leaf green, turmeric, rice paper; Fraunces for headings, Atkinson Hyperlegible for text). Tailwind's own palette and scales are removed, and a test checks text contrast and that components use only theme values.
 Alternatives: an HttpOnly cookie (a script cannot read it, but the site and the API are on different hosts: third-party cookie blocking and CSRF protection to build); `localStorage` (the token outlives the tab); memory only (a reload logs you out); resending a failed message (could order twice if the first try was acted on); a dark mode (every state to design and check twice).
 
+## D-33 · Code writes the facts in a reply; the model chooses which dishes · 2026-12-23
+Decision (after a real user test; prompt `genie-1.8`):
+1. The model lists dishes as lines holding only an id; code (`app/agent/listing.py`) writes "name, restaurant · price · delivery time" from what the tools returned, keeps at most 3 and numbers them. A short reason after a dash is kept only if it has no price or time, and no allergen unless the user asked.
+2. Additive fields: `eta_min` on every dish (the model's copy of search and menu results has `prep_minutes` removed), `total_dishes` on search (matching dishes the user may eat, not restaurants), `allergens` on the preview. "Top 3 of N" is written by code from that number.
+3. Dish and restaurant ids are kept in the model's history and the tool trace and removed from every displayed text before it is cut into chunks; the web app filters them again for chats saved earlier.
+4. "Cheaper"/"sasta" is checked against the returned prices; only a claim that can be proved false is rewritten once, then cut. A budget warning already on the preview card is cut from the model's words.
+5. Code reads the user's message (`app/agent/reading.py`): language (en, hinglish, hi; English when unsure) for the code's own text, "only show me" (no cart or preview tools that turn), and "that one" (the model's words next to the preview are dropped). "theek hai" is now a yes. This changes D-23's list and D-25's note that dish ids are fine to show.
+Alternatives: prompt rules only (prompts alone did not hold before); the model writing the lines and code verifying each number (parsing free text is weaker than writing it).
+Why: every price, time, count and name on screen then comes from the server, and the rules can be tested without a model.
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
