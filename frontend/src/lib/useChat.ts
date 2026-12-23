@@ -1,0 +1,109 @@
+"use client";
+
+// Connects the pure chat state (chatState.ts) and the turn driver (turn.ts) to the backend.
+
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+
+import { api, send } from "./api";
+import { emptyChat, reducer } from "./chatState";
+import { recover, runTurn, type TurnDeps } from "./turn";
+import type { Cart, Conversation, ConversationSummary, Profile } from "./types";
+
+function setAddressBar(conversationId: string | null): void {
+  window.history.replaceState(null, "", conversationId ? `/chat?c=${encodeURIComponent(conversationId)}` : "/chat");
+}
+
+/** Cart, profile and the conversation list: read on load and again when something may have changed. */
+function useAccountData(ready: boolean) {
+  const [cart, setCart] = useState<Cart | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+
+  const reloadCart = useCallback(() => {
+    api<Cart>("/api/cart").then(setCart).catch(() => undefined);
+  }, []);
+  const reloadList = useCallback(() => {
+    api<ConversationSummary[]>("/api/conversations").then(setConversations).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!ready) return;
+    api<Profile>("/api/profile").then(setProfile).catch(() => undefined);
+    reloadCart();
+    reloadList();
+  }, [ready, reloadCart, reloadList]);
+
+  return { cart, setCart, profile, conversations, reloadCart, reloadList };
+}
+
+export function useChat(ready: boolean) {
+  const [state, dispatch] = useReducer(reducer, emptyChat);
+  const [draft, setDraft] = useState("");
+  const [opening, setOpening] = useState(false);
+  const { cart, setCart, profile, conversations, reloadCart, reloadList } = useAccountData(ready);
+  // Each conversation shown gets a number. Anything still arriving for an older one is ignored.
+  const view = useRef({ id: 0, abort: new AbortController() });
+  const sending = useRef(-1); // the view a message is being sent from: a double Enter sends once
+
+  const deps = useCallback((): TurnDeps => {
+    const { id, abort } = view.current;
+    return {
+      post: (body, signal) => send("/api/chat", { method: "POST", body, signal }),
+      load: (conversationId) => api<Conversation>(`/api/conversations/${conversationId}`, { signal: abort.signal }),
+      dispatch: (action) => view.current.id === id && dispatch(action),
+      onConversation: (conversationId) => {
+        setAddressBar(conversationId);
+        reloadList();
+      },
+      onCart: setCart,
+      reloadCart,
+      restoreDraft: (text) => setDraft((current) => current || text),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      alive: () => view.current.id === id,
+      signal: abort.signal,
+    };
+  }, [setCart, reloadCart, reloadList]);
+
+  /** Shows a saved conversation, or an empty one. A turn left running keeps going on the server. */
+  const open = useCallback(async (conversationId: string | null) => {
+    view.current.abort.abort();
+    view.current = { id: view.current.id + 1, abort: new AbortController() };
+    const turn = deps();
+    dispatch({ type: "reset" });
+    setDraft("");
+    setAddressBar(conversationId);
+    reloadCart();
+    if (!conversationId) return setOpening(false);
+    setOpening(true);
+    try {
+      const conversation = await turn.load(conversationId);
+      turn.dispatch({ type: "loaded", conversation });
+      if (conversation.busy) await recover(conversationId, null, turn).then(reloadList);
+    } catch {
+      if (turn.alive()) turn.dispatch({ type: "notice", notice: "Could not open that chat." });
+    } finally {
+      if (turn.alive()) setOpening(false);
+    }
+  }, [deps, reloadCart, reloadList]);
+
+  // On load, restore the chat named in the address bar. Deferred by a tick: opening sets state, and a
+  // cancelled effect (React's development double run) must not open it twice.
+  useEffect(() => {
+    if (!ready) return;
+    const timer = setTimeout(() => void open(new URLSearchParams(window.location.search).get("c")), 0);
+    return () => clearTimeout(timer);
+  }, [ready, open]);
+
+  const submit = useCallback(async (text: string) => {
+    const message = text.trim();
+    const current = view.current.id;
+    if (!message || state.phase !== "idle" || opening || sending.current === current) return;
+    sending.current = current;
+    setDraft("");
+    const userMessagesBefore = state.items.filter((i) => i.kind === "user").length;
+    await runTurn({ message, userMessagesBefore }, state.conversationId, deps()).finally(() => (sending.current = -1));
+    reloadList();
+  }, [state, opening, deps, reloadList]);
+
+  return { state, cart, profile, conversations, draft, setDraft, opening, open, submit };
+}

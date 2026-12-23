@@ -1,0 +1,71 @@
+// Tool calls and results in plain words, for the trace.
+
+import type { Step } from "./chatState";
+
+type Words = { running: string; done: string; failed: string };
+
+const TOOLS: Record<string, Words> = {
+  search_restaurants: { running: "Searching restaurants", done: "Searched restaurants", failed: "Search restaurants" },
+  find_restaurant: { running: "Looking up a restaurant", done: "Looked up the restaurant", failed: "Look up the restaurant" },
+  get_menu: { running: "Reading the menu", done: "Read the menu", failed: "Read the menu" },
+  add_to_cart: { running: "Adding to your cart", done: "Added to your cart", failed: "Add to your cart" },
+  update_cart_item: { running: "Changing your cart", done: "Changed your cart", failed: "Change your cart" },
+  view_cart: { running: "Checking your cart", done: "Checked your cart", failed: "Check your cart" },
+  preview_order: { running: "Preparing the order preview", done: "Prepared the preview", failed: "Prepare the preview" },
+  place_order: { running: "Placing your order", done: "Placed your order", failed: "Place the order" },
+  track_order: { running: "Checking your order", done: "Checked your order", failed: "Check your order" },
+  cancel_order: { running: "Cancelling your order", done: "Cancelled your order", failed: "Cancel the order" },
+  get_usual_orders: { running: "Looking at your past orders", done: "Looked at your past orders", failed: "Look at past orders" },
+};
+
+const REASONS: Record<string, string> = {
+  ALLERGEN_CONFLICT: "blocked, it contains one of your allergens",
+  DIET_CONFLICT: "blocked, it does not fit your diet",
+  RESTAURANT_CLOSED: "the restaurant is closed",
+  CART_RESTAURANT_MISMATCH: "your cart has food from another restaurant",
+  CART_EMPTY: "the cart is empty",
+  DISH_NOT_FOUND: "no such dish",
+  RESTAURANT_NOT_FOUND: "no such restaurant",
+  ORDER_NOT_FOUND: "no such order",
+  CANCEL_NOT_ALLOWED: "it is too late to cancel",
+  INVALID_QUANTITY: "that quantity is not possible",
+  CONFIRMATION_EXPIRED: "the preview had expired",
+  CART_CHANGED: "the cart had changed",
+  CONFIRMATION_USED: "it was already placed",
+};
+
+/** The server's short result ("6 matches", "Rs 343, 1 items") made readable. */
+function result(summary: string): string {
+  return summary
+    .replace(/^0 matches$/, "no matches")
+    .replace(/\bRs (\d+)/, "₹$1")
+    .replace(/^1 matches$/, "1 match")
+    .replace(/\b1 items$/, "1 item")
+    .replace(/^1 dishes$/, "1 dish");
+}
+
+export function describeStep(step: Step): string {
+  const words = TOOLS[step.name] ?? { running: step.name, done: step.name, failed: step.name };
+  if (step.status === "running") return `${words.running}…`;
+  const summary = step.summary ?? "";
+  if (step.status === "failed") {
+    const code = summary.replace(/^error\s*/, "");
+    return `${words.failed}: ${REASONS[code] ?? "did not work"}`;
+  }
+  // "ok" and order statuses add nothing to "Placed your order".
+  const adds = summary && summary !== "ok" && !["place_order", "cancel_order"].includes(step.name);
+  return adds ? `${words.done}: ${result(summary)}` : words.done;
+}
+
+export function duration(ms: number): string {
+  return ms < 950 ? `${Math.max(ms, 1)} ms` : `${(ms / 1000).toFixed(1)} s`;
+}
+
+export function traceHeadline(steps: Step[]): string {
+  const total = steps.reduce((sum, s) => sum + (s.ms ?? 0), 0);
+  return `${steps.length} ${steps.length === 1 ? "step" : "steps"} · ${duration(total)}`;
+}
+
+export function rupees(amount: number): string {
+  return `₹${amount.toLocaleString("en-IN")}`;
+}
