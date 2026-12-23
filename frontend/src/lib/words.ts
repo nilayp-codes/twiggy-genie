@@ -54,6 +54,34 @@ export function allergenLine(allergens: string[] | undefined): string | null {
   return `Contains: ${allergens.map((a) => (a === "tree_nut" ? "tree nuts" : a)).join(", ")}`;
 }
 
+const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/** The server's search result, "2 restaurants, 15 dishes". Null for anything else (a chat saved
+    before this has "6 matches"). */
+function searched(summary: string): string | null {
+  const found = /^(\d+) restaurants, (\d+) dishes$/.exec(summary);
+  if (!found) return null;
+  const [restaurants, dishes] = [Number(found[1]), Number(found[2])];
+  if (dishes === 0) return "Searched restaurants: no matches";
+  return `Searched ${count(restaurants, "restaurant", "restaurants")}: ${count(dishes, "dish", "dishes")}`;
+}
+
+/** What is true right now, for the line under the steps while the reply is not there yet. Null while
+    a step is running: the step's own line says it. */
+export function statusLine(steps: Step[]): string | null {
+  const last = steps.at(-1);
+  if (!last) return "Reading your request…";
+  if (last.status === "running") return null;
+  if (last.status === "ok") {
+    const dishes = Number(/(\d+) dish/.exec(last.summary ?? "")?.[1] ?? 0);
+    if (["search_restaurants", "get_menu"].includes(last.name) && dishes > 0) {
+      return dishes === 1 ? "Looking at the one dish found…" : `Choosing from ${dishes} dishes…`;
+    }
+    if (["add_to_cart", "update_cart_item", "preview_order"].includes(last.name)) return "Preparing your order…";
+  }
+  return "Writing your reply…";
+}
+
 /** The server's short result ("6 matches", "Rs 343, 1 items") made readable. */
 function result(summary: string): string {
   return inRupees(summary)
@@ -71,6 +99,8 @@ export function describeStep(step: Step): string {
     const code = summary.replace(/^error\s*/, "");
     return `${words.failed}: ${REASONS[code] ?? "did not work"}`;
   }
+  const search = step.name === "search_restaurants" ? searched(summary) : null;
+  if (search) return search;
   // "ok" and order statuses add nothing to "Placed your order".
   const adds = summary && summary !== "ok" && !["place_order", "cancel_order"].includes(step.name);
   return adds ? `${words.done}: ${result(summary)}` : words.done;

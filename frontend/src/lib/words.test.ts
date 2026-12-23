@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { changedFields, type ProfileFields } from "./profileChanges";
 import { emptyChat, reducer } from "./chatState";
-import { allergenLine, describeStep, inRupees, traceHeadline, withoutIds } from "./words";
+import type { Step } from "./chatState";
+import { allergenLine, describeStep, inRupees, statusLine, traceHeadline, withoutIds } from "./words";
 
 describe("the trace in plain words", () => {
   it("names what happened and the result", () => {
@@ -21,6 +22,39 @@ describe("the trace in plain words", () => {
   it("sums the time", () => {
     const step = { name: "view_cart", args: {}, status: "ok" as const };
     expect(traceHeadline([{ ...step, ms: 700 }, { ...step, ms: 800 }])).toBe("2 steps · 1.5 s");
+  });
+});
+
+describe("the search step", () => {
+  const search = (summary: string) => describeStep({ name: "search_restaurants", args: {}, status: "ok", summary });
+
+  it("counts restaurants and dishes, so it agrees with the count under the reply", () => {
+    expect(search("2 restaurants, 15 dishes")).toBe("Searched 2 restaurants: 15 dishes");
+    expect(search("1 restaurants, 1 dishes")).toBe("Searched 1 restaurant: 1 dish");
+    expect(search("0 restaurants, 0 dishes")).toBe("Searched restaurants: no matches");
+  });
+});
+
+describe("statusLine: only what has happened", () => {
+  const ok = (name: string, summary = "ok"): Step => ({ name, args: {}, status: "ok", summary });
+
+  it("reads the request before any tool, and stays quiet while a step speaks for itself", () => {
+    expect(statusLine([])).toBe("Reading your request…");
+    expect(statusLine([{ name: "search_restaurants", args: {}, status: "running" }])).toBeNull();
+  });
+
+  it("names the number of dishes after a search or a menu", () => {
+    expect(statusLine([ok("search_restaurants", "2 restaurants, 15 dishes")])).toBe("Choosing from 15 dishes…");
+    expect(statusLine([ok("get_menu", "24 dishes")])).toBe("Choosing from 24 dishes…");
+    expect(statusLine([ok("search_restaurants", "1 restaurants, 1 dishes")])).toBe("Looking at the one dish found…");
+    expect(statusLine([ok("search_restaurants", "0 restaurants, 0 dishes")])).toBe("Writing your reply…");
+  });
+
+  it("speaks of the order only after the cart or the preview changed", () => {
+    expect(statusLine([ok("add_to_cart")])).toBe("Preparing your order…");
+    expect(statusLine([ok("add_to_cart"), ok("preview_order")])).toBe("Preparing your order…");
+    expect(statusLine([{ name: "add_to_cart", args: {}, status: "failed", summary: "error ALLERGEN_CONFLICT" }])).toBe("Writing your reply…");
+    expect(statusLine([ok("view_cart")])).toBe("Writing your reply…");
   });
 });
 

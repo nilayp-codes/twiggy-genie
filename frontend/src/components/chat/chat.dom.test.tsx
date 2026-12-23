@@ -67,12 +67,23 @@ describe("a reply as it arrives", () => {
     render();
     run(send("a dosa"));
     expect(box.textContent).toContain("a dosa");
-    expect(screen()).toContain("Genie is thinking…");
-    run(event("tool_start", { name: "search_restaurants", args: {} }), event("tool_end", { name: "search_restaurants", ok: true, summary: "6 matches", ms: 3 }));
+    expect(screen()).toContain("Reading your request…");
+    run(event("tool_start", { name: "search_restaurants", args: {} }), event("tool_end", { name: "search_restaurants", ok: true, summary: "2 restaurants, 15 dishes", ms: 3 }));
     wait(20);
     expect(screen()).toContain("Searching restaurants…");
     wait(250);
-    expect(screen()).toContain("Searched restaurants: 6 matches");
+    expect(screen()).toContain("Searched 2 restaurants: 15 dishes");
+    expect(screen()).toContain("Choosing from 15 dishes…");
+  });
+
+  it("says the server is slow after 8 seconds, and not before", () => {
+    render();
+    run(send("a dosa"), event("conversation", { conversation_id: "c1" }));
+    wait(7900);
+    expect(screen()).not.toContain("still working");
+    wait(200);
+    expect(screen()).toContain("Reading your request…");
+    expect(screen()).toContain("Free servers can be slow, still working.");
   });
 
   it("types the words, then brings in the preview card with its Yes button", () => {

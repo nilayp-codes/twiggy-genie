@@ -10,10 +10,11 @@ import { OrderCard } from "@/components/chat/OrderCard";
 import { Prose } from "@/components/chat/Prose";
 import { Dots, Trace } from "@/components/chat/Trace";
 import { LeafMark } from "@/components/icons";
-import type { AssistantItem } from "@/lib/chatState";
-import { useReducedMotion } from "@/lib/hooks";
+import type { AssistantItem, Step } from "@/lib/chatState";
+import { useReducedMotion, useSlow } from "@/lib/hooks";
 import { onScreen, parseReply, replyLength, reveal } from "@/lib/reply";
 import { usePacedReply } from "@/lib/usePacedReply";
+import { statusLine } from "@/lib/words";
 
 export type ReplyActions = { onYes: () => void; onChange: () => void; onPick: (text: string) => void };
 
@@ -23,6 +24,20 @@ type Props = ReplyActions & {
   pickable: boolean; // its options can be tapped
   waking: boolean;
 };
+
+const STILL_WORKING_MS = 8000;
+
+/** The box stays while the reply is pending, so a screen reader hears each change of its words. */
+function Waiting({ steps, waking }: { steps: Step[]; waking: boolean }) {
+  const slow = useSlow(true, STILL_WORKING_MS);
+  const line = waking ? "Waking up the kitchen…" : statusLine(steps);
+  return (
+    <div role="status" className="text-sm text-muted">
+      {line && <p className="flex items-center gap-2"><Dots /> {line}</p>}
+      {slow && <p>Free servers can be slow, still working.</p>}
+    </div>
+  );
+}
 
 export function Reply({ item, open, pickable, waking, onYes, onChange, onPick }: Props) {
   const reduced = useReducedMotion();
@@ -62,11 +77,7 @@ export function Reply({ item, open, pickable, waking, onYes, onChange, onPick }:
             Show all
           </button>
         )}
-        {!done && (hasOrder || shown.length === 0) && (
-          <p role="status" className="flex items-center gap-2 text-sm text-muted">
-            <Dots /> {waking ? "Waking up the kitchen…" : "Genie is thinking…"}
-          </p>
-        )}
+        {!done && (hasOrder || shown.length === 0) && <Waiting steps={steps} waking={waking} />}
         {item.preview && done && (
           <PreviewCard data={item.preview} open={open} fresh={item.fresh} onYes={onYes} onChange={onChange} />
         )}
