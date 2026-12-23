@@ -77,6 +77,7 @@ done          {ended_by}   or   error {code, message}
 
 - **Token.** The login JWT sits in `sessionStorage` and goes in the `Authorization` header only. Any script on the page could read it; replies and dish names are rendered as text, never as HTML, and no third-party script is loaded (D-32).
 - **Sent once.** A message is POSTed exactly once. If the stream breaks or the page reloads, the app only reads the conversation until the reply is there. A refused message (409, 429) goes back into the box. A "yes" cannot order twice even if typed again: the server's confirmation id is single-use.
+- **Stale preview.** "Yes" is offered only while the cart still holds exactly what the preview lists, so a profile change that removes a dish closes it.
 - **Display only.** The model and some server text write "Rs 341"; the app shows "₹341". When the limit the user stated and their profile budget are both exceeded, the card shows the stated one.
 - **Order status.** Read, not pushed: every 10 s while the card is on screen, paused while the tab is hidden.
 - **Theme.** One file of colour, type and radius tokens; a test checks text contrast.
