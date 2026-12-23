@@ -151,6 +151,92 @@ async def test_search_counts_matching_dishes_not_only_restaurants_or_the_ones_li
     assert small.total_dishes == everything.total_dishes > listed and small.total_dishes > small.total_matches
 
 
+# ---- lists the model writes in another shape ---------------------------------------------------
+
+TABLE = """Here they are:
+
+| Dish | Restaurant | Price (Rs) |
+|---|---|---|
+| Veg Dum Biryani | Sweet Kitchen 36 | 199 |
+| Paneer Biryani | Sweet Kitchen 36 | 199 |
+| Veg Dum Biryani | Spice Junction 40 | 199 |
+| Paneer Biryani (Large) | Spice Junction 40 | 199 |
+| Paneer Biryani | Dosa House 41 | 199 |"""
+NAMES_ONLY = """Here they are:
+- **Veg Dum Biryani** - Sweet Kitchen 36 - Rs 199
+- Paneer Biryani, Sweet Kitchen 36, Rs 199
+- Veg Dum Biryani (Spice Junction 40): Rs 199
+- Paneer Biryani (Large) - ₹199
+- Paneer Biryani, Dosa House 41 - 199 rupees"""
+COMMA_LIST = (
+    "Here they are:\nWe have Veg Dum Biryani (D2118) for Rs 199, Paneer Biryani (D2200) for Rs 199, "
+    "Veg Dum Biryani from Spice Junction 40 for Rs 199 and Paneer Biryani (Large) for Rs 199."
+)
+NUMBERED_PROSE = """Here they are:
+1. **Veg Dum Biryani**
+   Price: Rs 199
+2. **Paneer Biryani**
+   Price: Rs 199
+3. **Paneer Biryani (Large)**
+   Price: Rs 199
+4. **Veg Dum Biryani** from Spice Junction 40
+   Price: Rs 199"""
+
+
+def priced_dishes(text: str) -> list[str]:
+    return [line for line in text.splitlines() if re.search(r"Rs \d", line)]
+
+
+@pytest.mark.parametrize("reply", [TABLE, NAMES_ONLY, COMMA_LIST, NUMBERED_PROSE], ids=["table", "names", "commas", "blocks"])
+async def test_a_list_in_another_shape_never_shows_more_than_three_model_prices(reply: str) -> None:
+    result = await rig_with(reply, again=reply).say("biryani please")
+    assert "199" not in result.text and "|" not in result.text and "**" not in result.text
+    assert 1 <= len(priced_dishes(result.text)) <= 3 and result.text.startswith("Here they are:")
+
+
+async def test_a_comma_list_gets_the_one_rewrite_and_the_rewrite_is_used() -> None:
+    rig = rig_with(COMMA_LIST, again="- D2118\n- D2301")
+    result = await rig.say("biryani please")
+    assert "no comma list" not in result.text and "more than 3 dishes" in rig.llm.calls[2]["messages"][-1]["content"]
+    assert result.text.split("\n")[0] == "1. Veg Dum Biryani, Sweet Kitchen 36 · Rs 286 · 66 min"
+
+
+def test_the_rebuilt_list_is_the_first_three_dishes_named() -> None:
+    st = state_with_facts()
+    assert listing.too_many(COMMA_LIST, st, set())
+    assert listing.as_option_lines(COMMA_LIST, st, set()) == "Here they are:\n- D2118\n- D2200\n- D2301"
+
+
+def test_name_only_lines_are_written_by_code_from_the_right_restaurant() -> None:
+    text, listed = listing.format_options(NAMES_ONLY, state_with_facts())
+    assert listed == ["D2118", "D2200", "D2301"]
+    assert "Veg Dum Biryani (D2301), Spice Junction 40 · Rs 272 · 60 min" in text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Veg Dum Biryani (D2118) is Rs 286 and Paneer Biryani (D2200) is Rs 341.",  # two
+        "I have Veg Dum Biryani, Paneer Biryani and Paneer Biryani (Large). The first is Rs 286.",  # one price
+        "- D2118\n- D2200\n- D2301\nPaneer Biryani (D2200) is Rs 341, still within your Rs 500.",  # already listed
+        "Your budget of Rs 500 covers any of these.",
+    ],
+)
+def test_short_mentions_are_not_a_long_list(text: str) -> None:
+    assert not listing.too_many(text, state_with_facts(), set())
+
+
+@pytest.mark.parametrize("line", ["- Veg Dum Biryani x2 - Rs 572", "- Veg Dum Biryani, qty 2, Rs 572"])
+def test_a_cart_line_keeps_its_quantity_and_total(line: str) -> None:
+    assert listing.format_options(line, state_with_facts()) == (line, [])
+
+
+def test_a_cart_read_back_is_not_a_list_of_options() -> None:
+    st = state_with_facts()
+    cart = "Your cart: 1 x Veg Dum Biryani Rs 286, 1 x Paneer Biryani Rs 341, 1 x Paneer Biryani (Large) Rs 341, 1 x Veg Dum Biryani Rs 272."
+    assert listing.too_many(cart, st, set()) and not listing.too_many(cart, st, {"D2118", "D2200", "D2402", "D2301"})
+
+
 # ---- 4. allergens: not in options, once in the preview ----------------------------------------
 
 

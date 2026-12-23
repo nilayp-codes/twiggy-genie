@@ -5,7 +5,8 @@ on its final text, because the prompt alone did not hold (a model offered "chick
 menu has):
   * a dish id (D1234) that no tool returned;
   * an offer ("try ...", "instead", "how about") that names no dish a tool returned;
-  * "cheaper" / "sasta" about a dish that the tools' prices show is not.
+  * "cheaper" / "sasta" about a dish that the tools' prices show is not;
+  * more than 3 dishes with prices the model wrote itself (found in listing.py, flagged here).
 Each gets ONE rewrite request per turn (loop.py). If the rewrite is still wrong, the offending
 sentences are cut out, so a made-up dish never reaches the user.
 """
@@ -37,9 +38,10 @@ class Problem:
     vague_offer: bool = False  # offers something but names no real dish
     degenerate: bool = False  # empty, or not a sentence ("js")
     false_claims: tuple[str, ...] = ()  # sentences calling a dish cheaper when it is not
+    long_list: bool = False  # more than 3 dishes with prices the model wrote itself
 
     def __bool__(self) -> bool:
-        return bool(self.unknown_ids) or self.vague_offer or self.degenerate or bool(self.false_claims)
+        return bool(self.unknown_ids) or self.vague_offer or self.degenerate or bool(self.false_claims) or self.long_list
 
 
 def dish_names_in(data: Any) -> set[str]:
@@ -169,6 +171,12 @@ def correction_note(p: Problem) -> str:
         return NOTE_HEAD + (
             "Your reply calls a dish cheaper, but the prices the tools returned say it is not: "
             f"\"{' '.join(p.false_claims)}\". Compare the prices, then write your reply again."
+        )
+    if p.long_list:
+        return NOTE_HEAD + (
+            "Your reply shows more than 3 dishes with prices you wrote yourself. List at most 3, each on its own "
+            "line holding only the dish id (- D0001); the system writes the name, price and delivery time. No "
+            "table and no comma list. Write your reply again."
         )
     if p.vague_offer:
         return NOTE_HEAD + (

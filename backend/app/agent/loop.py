@@ -101,6 +101,7 @@ class _Turn:
     allergens_asked: bool = False
     searches: list[tuple[set[str], int]] = field(default_factory=list)  # (dish ids returned, dishes matched)
     budget_on_card: bool = False
+    read_back: set[str] = field(default_factory=set)  # dishes of a cart or order result read this turn
 
 
 def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
@@ -197,7 +198,7 @@ class Genie:
                     corrected = True
                     st.messages.append({"role": "user", "content": grounding.correction_note(problem)})
                     continue
-                text = grounding.repair(result.text, problem) if problem else result.text
+                text = self._repaired(st, ctx, result.text, problem) if problem else result.text
                 final = self._compose(st, ctx, text)
                 # The history keeps the model's words (ids included) plus a marker, not the rendered preview:
                 # a model that sees an old preview in its history copies that block into later replies.
@@ -232,6 +233,7 @@ class Genie:
         st.seen_dish_ids.update(grounding.DISH_ID.findall(res.text))
         st.seen_dish_names |= grounding.dish_names_in(res.data)
         listing.remember(st, res.data)
+        ctx.read_back |= {str(i["dish_id"]) for i in res.data.get("items", [])}
         if name in CART_RESULTS:
             st.cart_items = int(res.data.get("item_count", 0))
             st.cart_ids = [str(i["dish_id"]) for i in res.data.get("items", [])]
@@ -406,7 +408,14 @@ class Genie:
         problem = grounding.check(text, st.seen_dish_ids, st.seen_dish_names, expect_text=not code_question)
         searched = set().union(*(ids for ids, _ in ctx.searches))
         claims = grounding.false_price_claims(text, st.dishes, set(st.shown_ids) | set(st.cart_ids), searched)
-        return replace(problem, false_claims=tuple(claims))
+        long_list = listing.too_many(text, st, ctx.read_back | set(st.cart_ids))
+        return replace(problem, false_claims=tuple(claims), long_list=long_list)
+
+    def _repaired(self, st: ConversationState, ctx: _Turn, text: str, problem: grounding.Problem) -> str:
+        """The reply when the one rewrite did not fix it: a long list is rebuilt, bad sentences are cut."""
+        if problem.long_list:
+            text = listing.as_option_lines(text, st, ctx.read_back | set(st.cart_ids))
+        return grounding.repair(text, problem)
 
     def _close_failed_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
         """End a turn that stopped early: keep the history valid and still show any preview opened this turn."""

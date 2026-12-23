@@ -16,6 +16,11 @@ MAX_OPTIONS = 3
 DISH_ID = re.compile(r"\bD\d{4}\b")
 _MARKER = re.compile(r"^\s*(?:[-*•]|\d{1,2}[.)])\s+")
 _DASH = re.compile(r"\s[-–—]\s")
+# A price as the model writes it: "Rs 286", "₹286", "286 rupees", "286/-".
+_PRICE = re.compile(r"(?:Rs\.?|₹)\s?\d[\d,]*|\b\d[\d,]*\s?(?:rupees|rupaye|/-|रुपये)", re.I)
+_PRICE_CELL = re.compile(r"\|\s*\d{2,4}\s*(?=\|)")  # a table may name the unit in its header only
+_QUANTITY = re.compile(r"[x×]\s?\d|\d\s?[x×](?![a-z])|\bqty\b|quantity", re.I)  # a cart line, not an option
+_CELL_HEAD = re.compile(r"^\|\s*(?:\d{1,2}\.?\s*\|)?\s*")  # "| 1 | " before the name in a table row
 _MONEY = re.compile(r"(?:Rs\.?|₹)\s?\d", re.I)
 _FIGURES = re.compile(r"(?:Rs\.?|₹)\s?\d|\d\s?(?:min|mins|minutes|मिनट)", re.I)
 _ALLERGEN_WORDS = re.compile(r"allerg|contains?\b|peanut|tree.?nut|dairy|gluten|\bsoy\b|shellfish|एलर्जी", re.I)
@@ -83,9 +88,41 @@ class _Option:
     reason: str  # what the model added after a dash ("rated 4.6"), if it may be shown
 
 
+def _is_row(line: str) -> bool:
+    return line.lstrip().startswith("|")
+
+
+def _amounts(line: str) -> int:
+    """How many prices the line states."""
+    in_cells = 1 if _is_row(line) and _PRICE_CELL.search(line) else 0
+    return len(_PRICE.findall(line)) or in_cells
+
+
+def _pick(keys: list[str], near: str, st: ConversationState) -> str:
+    """Which of several same-named dishes a mention means: the one whose restaurant or price follows it."""
+    price = _PRICE.search(near)
+    figure = re.sub(r"\D", "", price.group()) if price else ""
+    near = near[:80].lower()
+    return max(keys, key=lambda k: (st.dishes[k].restaurant.lower() in near, str(st.dishes[k].price) == figure))
+
+
+def _named_option(line: str, st: ConversationState) -> _Option | None:
+    """A list item or table row that starts with a dish's name and states a price, but has no id."""
+    if not (_is_row(line) or _MARKER.match(line)) or not _amounts(line) or _QUANTITY.search(line):
+        return None
+    body = _CELL_HEAD.sub("", _MARKER.sub("", line).strip()).lstrip("* ").lower()
+    names = [k for k, d in st.dishes.items() if d.name and body.startswith(d.name.lower())]
+    if not names:
+        return None
+    longest = max(len(st.dishes[k].name) for k in names)  # "Paneer Biryani (Large)" over "Paneer Biryani"
+    return _Option(_pick([k for k in names if len(st.dishes[k].name) == longest], body, st), "")
+
+
 def _as_option(line: str, st: ConversationState, *, allergens_asked: bool) -> _Option | None:
     """A line that lists one dish: it starts with the id or the name, and is bare or shows a price."""
     ids = set(DISH_ID.findall(line))
+    if not ids:
+        return _named_option(line, st)
     if len(ids) != 1 or not ids <= st.dishes.keys():
         return None
     key = ids.pop()
@@ -126,6 +163,8 @@ def format_options(text: str, st: ConversationState, *, allergens_asked: bool = 
             seen.add(same)
             listed.append(found.dish_id)
             lines.append(found)
+    if any(isinstance(item, _Option) for item in lines):  # the header and rule of a table we rewrote
+        lines = [item for item in lines if not (isinstance(item, str) and _is_row(item))]
     out, number = [], 0
     for item in lines:
         if isinstance(item, str):
@@ -136,6 +175,60 @@ def format_options(text: str, st: ConversationState, *, allergens_asked: bool = 
         reason = f" - {item.reason}" if item.reason else ""
         out.append(f"{prefix}{option_line(item.dish_id, st.dishes[item.dish_id])}{reason}")
     return "\n".join(out).strip(), listed
+
+
+# ---- a list in another shape ------------------------------------------------------------------
+
+
+def _named_dishes(line: str, st: ConversationState) -> list[str]:
+    """The dishes one line names, by id or by name, in order. "Kadai Paneer (D1815)" is one dish."""
+    found = [(m.start(), m.group()) for m in DISH_ID.finditer(line) if m.group() in st.dishes]
+    covered = [st.dishes[key].name.lower() for _, key in found]  # names that an id already stands for
+    low = line.lower()
+    for name in sorted({d.name.lower() for d in st.dishes.values() if d.name}, key=len, reverse=True):
+        while (at := low.find(name)) >= 0:
+            low = low[:at] + " " * len(name) + low[at + len(name) :]
+            if name in covered:
+                covered.remove(name)
+                continue
+            same = [k for k, d in st.dishes.items() if d.name.lower() == name]
+            found.append((at, _pick(same, line[at + len(name) :], st)))
+    return [key for _, key in sorted(found)]
+
+
+def too_many(text: str, st: ConversationState, ignore: set[str]) -> bool:
+    """More than 3 dishes on screen with prices the model wrote itself: a comma list, a table, prose.
+    Lines that code rewrites do not count, and neither do the dishes in `ignore` (a cart or an order
+    being read back is not a list of options)."""
+    listed: set[str] = set()
+    named: list[str] = []
+    amounts = 0
+    for line in text.splitlines():
+        option = _as_option(line, st, allergens_asked=True)
+        if option is not None:
+            listed.add(option.dish_id)
+            continue
+        named += _named_dishes(line, st)
+        amounts += _amounts(line)
+    priced = set(named) - listed - ignore
+    return min(len(listed), MAX_OPTIONS) + min(len(priced), amounts) > MAX_OPTIONS
+
+
+def as_option_lines(text: str, st: ConversationState, ignore: set[str]) -> str:
+    """The reply rebuilt: the first three dishes it named as id-only lines (format_options writes them),
+    its other sentences kept."""
+    lines = text.splitlines()
+    named = [key for line in lines for key in _named_dishes(line, st) if key not in ignore]
+    options = [f"- {key}" for key in list(dict.fromkeys(named))[:MAX_OPTIONS]]
+    out: list[str] = []
+    placed = False
+    for line in lines:
+        if not (_named_dishes(line, st) or _is_row(line) or _amounts(line)):
+            out.append(line)
+        elif not placed:
+            out += options
+            placed = True
+    return "\n".join(out).strip()
 
 
 # ---- the count --------------------------------------------------------------------------------
