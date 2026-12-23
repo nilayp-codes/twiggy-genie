@@ -2,7 +2,7 @@
 // so it can be unit tested.
 
 import type { SseEvent } from "./sse";
-import type { Cart, Conversation, Message, Order, PreviewCardData } from "./types";
+import type { Cart, CartItem, Conversation, Message, Order, PreviewCardData } from "./types";
 
 export type Step = {
   name: string;
@@ -166,10 +166,16 @@ export function toAction(sse: SseEvent): Extract<Action, { type: "event" }> | nu
   }
 }
 
-/** Only the newest preview can be answered: it must be the last message, and no turn may be running. */
-export function isOpenPreview(state: ChatState, key: string): boolean {
+const lines = (items: CartItem[]) => items.map((i) => `${i.dish_id}:${i.qty}`).sort().join(",");
+
+/**
+ * Only the newest preview can be answered: it must be the last message, no turn may be running, and the
+ * cart must still hold what it lists. A profile change can empty the cart behind a saved preview.
+ */
+export function isOpenPreview(state: ChatState, key: string, cart: Cart | null): boolean {
   const last = state.items.at(-1);
-  return state.phase === "idle" && last?.kind === "assistant" && last.key === key && last.preview !== null;
+  if (state.phase !== "idle" || last?.kind !== "assistant" || last.key !== key || !last.preview) return false;
+  return cart === null || lines(cart.items) === lines(last.preview.preview.items);
 }
 
 export function cartFromEvent(action: { event: string; data: Record<string, unknown> }): Cart | null {

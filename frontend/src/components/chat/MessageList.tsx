@@ -6,6 +6,7 @@ import { Dots, Trace } from "@/components/chat/Trace";
 import { LeafMark } from "@/components/icons";
 import { isOpenPreview, type AssistantItem, type ChatState } from "@/lib/chatState";
 import { useSlow } from "@/lib/hooks";
+import type { Cart } from "@/lib/types";
 import { inRupees } from "@/lib/words";
 
 type Actions = { onYes: () => void; onChange: () => void };
@@ -40,7 +41,7 @@ function Reply({ item, open, waking, onYes, onChange }: ReplyProps) {
   );
 }
 
-export function MessageList({ state, onYes, onChange }: Actions & { state: ChatState }) {
+export function MessageList({ state, cart, onYes, onChange }: Actions & { state: ChatState; cart: Cart | null }) {
   // "sending" lasts until the server's first answer: that long a wait means it was asleep.
   const waking = useSlow(state.phase === "sending");
   const last = state.items.at(-1);
@@ -53,7 +54,7 @@ export function MessageList({ state, onYes, onChange }: Actions & { state: ChatS
             <span className="sr-only">You: </span>{item.text}
           </p>
         ) : (
-          <Reply key={item.key} item={item} waking={waking} open={isOpenPreview(state, item.key)} onYes={onYes} onChange={onChange} />
+          <Reply key={item.key} item={item} waking={waking} open={isOpenPreview(state, item.key, cart)} onYes={onYes} onChange={onChange} />
         ),
       )}
       {state.phase === "recovering" && (
