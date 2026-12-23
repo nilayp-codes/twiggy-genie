@@ -99,6 +99,7 @@ class _Turn:
     show_only: bool = False
     choice: bool = False
     allergens_asked: bool = False
+    details_asked: bool = False
     searches: list[tuple[set[str], int]] = field(default_factory=list)  # (dish ids returned, dishes matched)
     budget_on_card: bool = False
     read_back: set[str] = field(default_factory=set)  # dishes of a cart or order result read this turn
@@ -109,7 +110,7 @@ def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
     own = reading.detect_language(text)
     return _Turn(
         emit=emit, lang=own or kept, language_note=reading.language_note(own or kept), show_only=reading.is_show_only(text),
-        choice=reading.is_choice(text), allergens_asked=reading.asks_allergens(text),
+        choice=reading.is_choice(text), allergens_asked=reading.asks_allergens(text), details_asked=reading.asks_details(text),
     )  # fmt: skip
 
 
@@ -392,7 +393,7 @@ class Genie:
         nothing repeated that the preview card already says."""
         if preview_asked and ctx.choice:
             return ""  # the user chose the dish: the preview confirms it, without an invented reason
-        text, listed = listing.format_options(text, st, allergens_asked=ctx.allergens_asked)
+        text, listed = listing.format_options(text, st, allergens_asked=ctx.allergens_asked, details=ctx.details_asked)
         if preview_asked and ctx.budget_on_card:
             text = grounding.drop_sentences(text, BUDGET_TALK)
         if code_asks:

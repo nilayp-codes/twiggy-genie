@@ -151,6 +151,22 @@ async def test_search_counts_matching_dishes_not_only_restaurants_or_the_ones_li
     assert small.total_dishes == everything.total_dishes > listed and small.total_dishes > small.total_matches
 
 
+@pytest.mark.parametrize("message", ["Aur details chahiye on biryani", "tell me more about the biryani"])
+async def test_asked_for_details_code_writes_rating_and_spice(message: str) -> None:
+    rig = rig_with("- D2118 - rated 9.9, very spicy")
+    hits = biryani_search()
+    hits.data["restaurants"][0]["matching_dishes"][0]["spice_level"] = 0
+    rig.shop.force["search_restaurants"] = ToolResult.success(hits.data)
+    result = await rig.say(message)
+    assert "Veg Dum Biryani, Sweet Kitchen 36 · Rs 286 · 66 min · rated 4.5 · spice 0/5" in result.text
+    assert "9.9" not in result.text
+
+
+async def test_without_that_the_line_has_no_rating_or_spice() -> None:
+    result = await rig_with("- D2118").say("biryani dikhao")
+    assert "rated" not in result.text and "spice 0" not in result.text
+
+
 # ---- lists the model writes in another shape ---------------------------------------------------
 
 TABLE = """Here they are:

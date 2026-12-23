@@ -91,6 +91,14 @@ def is_show_only(text: str) -> bool:
     return bool(_SHOW.search(text)) and not acts
 
 
+_DETAILS = re.compile(r"\bdetails?\b|\bmore about\b|\bke baare\b|के बारे|विवरण|जानकारी", re.I)
+
+
+def asks_details(text: str) -> bool:
+    """Then each option line also carries rating and spice level."""
+    return bool(_DETAILS.search(text))
+
+
 _ALLERGENS = re.compile(r"allerg|\bcontains?\b|peanut|\bnuts?\b|dairy|gluten|\bsoy\b|shellfish|एलर्जी", re.I)
 
 

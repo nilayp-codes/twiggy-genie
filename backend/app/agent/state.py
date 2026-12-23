@@ -31,6 +31,8 @@ class SeenDish(BaseModel):
     price: int
     restaurant: str = ""
     eta_min: int | None = None  # this dish ordered alone
+    rating: float | None = None
+    spice_level: int | None = None
 
 
 class PendingPreview(BaseModel):

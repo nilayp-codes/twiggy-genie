@@ -39,6 +39,8 @@ def _add(st: ConversationState, dish: dict[str, Any], restaurant: str) -> None:
         price=int(dish.get("price", 0)),
         restaurant=restaurant or (old.restaurant if old else ""),
         eta_min=dish.get("eta_min") or (old.eta_min if old else None),  # cart lines carry none
+        rating=dish.get("rating") or (old.rating if old else None),
+        spice_level=dish.get("spice_level", old.spice_level if old else None),  # 0 is a real level
     )
 
 
@@ -141,15 +143,20 @@ def _as_option(line: str, st: ConversationState, *, allergens_asked: bool) -> _O
     return _Option(key, reason.strip(" *"))
 
 
-def option_line(key: str, dish: SeenDish) -> str:
+def option_line(key: str, dish: SeenDish, *, details: bool = False) -> str:
     """"Veg Dum Biryani (D2118), Sweet Kitchen 36 · Rs 286 · 66 min". The id is hidden on the way out."""
     place = f", {dish.restaurant}" if dish.restaurant else ""
     wait = f" · {dish.eta_min} min" if dish.eta_min else ""
-    return f"{dish.name} ({key}){place} · Rs {dish.price}{wait}"
+    rating = f" · rated {dish.rating}" if details and dish.rating else ""
+    spice = f" · spice {dish.spice_level}/5" if details and dish.spice_level is not None else ""
+    return f"{dish.name} ({key}){place} · Rs {dish.price}{wait}{rating}{spice}"
 
 
-def format_options(text: str, st: ConversationState, *, allergens_asked: bool = False) -> tuple[str, list[str]]:
-    """Rewrite every option line from the facts, keep at most 3, number them. Returns (text, their ids)."""
+def format_options(
+    text: str, st: ConversationState, *, allergens_asked: bool = False, details: bool = False
+) -> tuple[str, list[str]]:
+    """Rewrite every option line from the facts, keep at most 3, number them. Returns (text, their ids).
+    With `details` code adds rating and spice itself, and the model's own few words go."""
     lines: list[str | _Option] = []
     listed: list[str] = []
     seen: set[str] = set()
@@ -172,8 +179,8 @@ def format_options(text: str, st: ConversationState, *, allergens_asked: bool = 
             continue
         number += 1
         prefix = f"{number}. " if len(listed) > 1 else ""
-        reason = f" - {item.reason}" if item.reason else ""
-        out.append(f"{prefix}{option_line(item.dish_id, st.dishes[item.dish_id])}{reason}")
+        reason = f" - {item.reason}" if item.reason and not details else ""
+        out.append(f"{prefix}{option_line(item.dish_id, st.dishes[item.dish_id], details=details)}{reason}")
     return "\n".join(out).strip(), listed
 
 
