@@ -444,6 +444,16 @@ def test_state_save_fails_after_the_order_and_yes_again_places_nothing_more(
     assert reply_text(again) == render.ALREADY_PLACED_TEXT and len(orders_of(token)) == 1
 
 
+@pytest.mark.parametrize("asked", [{"max_price": 300}, {}], ids=["stated limit and budget", "budget only"])
+def test_a_preview_card_has_one_budget_warning(server: Server, asked: dict[str, Any]) -> None:
+    body = {"diet": "veg", "allergens": [], "city": "Bengaluru", "budget": 300}  # the dosa is Rs 343
+    token = httpx2.post(f"{server.url}/api/eval/token", json=body, timeout=30).json()["token"]
+    server.llm(call(("search_restaurants", {"query": "dosa", **asked})), *order_steps())
+    card = of(chat(server, token, "one mysore masala dosa please"), "preview")[0]
+    lines = card["notes"] + card["preview"]["warnings"]
+    assert len([line for line in lines if "budget" in line]) == 1, lines
+
+
 def test_a_refreshed_preview_is_text_plus_card_too(server: Server) -> None:
     token = new_token(server)
     cid = previewed(server, token)

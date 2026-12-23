@@ -112,6 +112,17 @@ async def _send_view(send: Send, name: str, read: Callable[..., dict[str, Any] |
         send(name, {name: view})
 
 
+def _card(shown: PreviewShown) -> dict[str, Any]:
+    """The preview card's data. The stated limit (a note) and the profile budget (a server warning) can
+    both be exceeded, which put two "over budget" lines on one card; the card keeps the stated one.
+    Web only: the CLI, the evals and the MCP tool output still carry both."""
+    preview = shown.preview
+    if any(note.endswith(" budget") for note in shown.notes):
+        kept = [w for w in preview["warnings"] if " above your budget of " not in w]
+        preview = {**preview, "warnings": kept}
+    return {"preview": preview, "notes": shown.notes}
+
+
 class _Watcher:
     """The agent's event callback: forwards tool events live and keeps what the reply needs."""
 
@@ -132,7 +143,7 @@ class _Watcher:
             if event.ok and event.name in CART_TOOLS:
                 await _send_view(self.send, "cart", _read_cart, self.turn.user_id)
         elif isinstance(event, PreviewShown):
-            self.preview = {"preview": event.preview, "notes": event.notes}
+            self.preview = _card(event)
 
 
 async def _run_agent(runtime: ChatRuntime, turn: WebTurn, watcher: _Watcher) -> TurnResult | None:
