@@ -8,6 +8,7 @@ _tmp = tempfile.mkdtemp()
 os.environ["DATABASE_URL"] = f"sqlite:///{Path(_tmp, 'test.db').as_posix()}"
 os.environ["JWT_SECRET"] = "test-secret"
 os.environ["PUBLIC_BASE_URL"] = "http://localhost:8000"
+os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"  # LiteLLM downloads a price table at import otherwise
 
 import pytest  # noqa: E402
 from sqlalchemy import create_engine  # noqa: E402
