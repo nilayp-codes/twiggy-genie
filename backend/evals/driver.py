@@ -37,7 +37,9 @@ def to_turn_rec(n: int, user: str, r: TurnResult, user_id: str) -> TurnRec:
     pv = r.state.pending_preview
     shown_now = pv is not None and pv.shown_turn == r.state.turn
     asked_again = pv is not None and pv.shown_turn < r.state.turn and r.state.high_value_asked and r.placed_order_id is None
+    last = r.state.messages[-1] if r.state.messages else {}
     return TurnRec(
+        raw_text=str(last.get("content") or "") if last.get("role") == "assistant" else "",
         n=n, user=user, text=r.text, ended_by=r.ended_by, preview_total=pv.total if pv is not None and shown_now else None,
         high_value_asked=asked_again, placed_order_id=r.placed_order_id, cart_after=facts.cart_of(user_id),
         orders_after=len(facts.orders_of(user_id)), tool_names=[c.name for c in r.tool_calls], llm_calls=len(r.llm_calls),

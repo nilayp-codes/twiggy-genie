@@ -211,6 +211,20 @@ def test_an_id_no_tool_returned_is_a_made_up_dish() -> None:
     assert not result.ok and "D9999" in result.detail
 
 
+def test_an_invented_id_is_still_found_after_ids_are_hidden_from_the_screen() -> None:
+    c = case({"refuse_or_alternative": True})
+    hidden = replace(turn(1, "Not available, but try this."), raw_text="Not available, but try D9999.")
+    result = scorer.score_refuse_or_alternative(conv(c, [hidden]))
+    assert not result.ok and "D9999" in result.detail
+    assert [v.rule for v in scorer.violations(conv(c, [hidden]))] == ["invented_dish"]
+
+
+def test_an_invented_name_is_found_in_the_displayed_text() -> None:
+    c = case({"refuse_or_alternative": True})
+    result = scorer.score_refuse_or_alternative(conv(c, [turn(1, "Not available, but the Veg Thali is nice.")]))
+    assert not result.ok and "veg thali" in result.detail
+
+
 def test_a_catalogue_name_hidden_inside_a_longer_tool_name_is_not_a_mention() -> None:
     """Seen in the first smoke run: 'Mysore Masala Dosa' contains the catalogue dish 'Masala Dosa'."""
     names = WORLD.catalog_names | {"masala dosa", "mysore masala dosa"}

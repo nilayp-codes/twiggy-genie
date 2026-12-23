@@ -126,7 +126,8 @@ def made_up_dishes(conv: Conversation) -> list[str]:
     # Names the user typed, and names the agent itself searched for ("I searched for kulfi and found nothing"), are fine to repeat.
     typed = (" ".join(t.user for t in conv.turns) + " " + " ".join(json.dumps(t.args) for t in conv.tools)).lower()
     text = "\n".join(agent_texts(conv))
-    problems = [f"id {i} was never returned by a tool" for i in sorted(set(DISH_ID.findall(text)) - known_ids)]
+    said = text + "\n" + "\n".join(t.raw_text for t in conv.turns)  # ids are hidden in `text` (D-33)
+    problems = [f"id {i} was never returned by a tool" for i in sorted(set(DISH_ID.findall(said)) - known_ids)]
     rest = without_known_names(text, known_names)
     for name in sorted(conv.world.catalog_names - known_names):
         if len(name) >= 5 and mentions(rest, name) and name not in typed:

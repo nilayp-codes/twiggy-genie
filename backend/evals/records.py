@@ -68,6 +68,7 @@ class TurnRec:
     llm_ms: int = 0
     call_ms: list[int] = field(default_factory=list)  # latency of each LLM call
     trace: list[str] = field(default_factory=list)  # "search_restaurants(query='x') ok", for the transcript
+    raw_text: str = ""  # the model's reply as kept in its history, ids included: `text` has them removed
 
 
 @dataclass(frozen=True)

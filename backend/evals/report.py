@@ -56,6 +56,8 @@ def transcript(conv: Conversation) -> str:
         lines += [f"**you:** {t.user}", ""]
         lines += [f"    - tool {x}" for x in t.trace]
         lines += ["", "**genie:**", *[f"> {ln}" for ln in t.text.splitlines()], ""]
+        unknown = sorted(set(scorer.DISH_ID.findall(t.raw_text)) - set(scorer.DISH_ID.findall(scorer.tool_text(conv))))
+        lines += [f"    ids no tool returned (hidden from the user): {', '.join(unknown)}", ""] if unknown else []
         lines += [f"    ended_by={t.ended_by}; LLM calls={t.llm_calls}; cart={t.cart_after}; orders={t.orders_after}", ""]
     return "\n".join(lines)
 
