@@ -1,0 +1,94 @@
+@import "tailwindcss";
+@import "./theme.css";
+
+@layer base {
+  html {
+    background-color: var(--color-paper);
+    /* faint grain, so large areas are not flat */
+    background-image: radial-gradient(color-mix(in srgb, var(--color-ink) 5%, transparent) 1px, transparent 1px);
+    background-size: 18px 18px;
+  }
+  body {
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+  }
+  h1, h2, h3 {
+    font-family: var(--font-display);
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-leaf-deep);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 6px var(--color-turmeric);
+  }
+  button:not(:disabled), summary, label:has(input), select {
+    cursor: pointer;
+  }
+}
+
+/* declared as a utility so the two button styles below can @apply it */
+@utility btn {
+  @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full border-2 px-5 py-2 text-base font-bold transition-colors disabled:opacity-50;
+}
+
+@layer components {
+  .btn-primary {
+    @apply btn border-leaf bg-leaf text-on-leaf enabled:hover:border-leaf-deep enabled:hover:bg-leaf-deep;
+  }
+  .btn-secondary {
+    @apply btn border-leaf bg-card text-leaf-deep enabled:hover:bg-leaf-soft;
+  }
+  .card {
+    @apply rounded-card border border-line bg-card;
+  }
+  .field {
+    @apply min-h-11 w-full rounded-field border border-edge bg-field px-3 py-2 text-base text-ink placeholder:text-muted aria-[invalid=true]:border-2 aria-[invalid=true]:border-chili;
+  }
+  .label {
+    @apply mb-1 block text-sm font-bold;
+  }
+  .chip {
+    @apply inline-flex min-h-11 items-center gap-1 rounded-full border border-edge bg-card px-3 py-1 text-sm transition-colors hover:bg-leaf-soft has-checked:border-leaf has-checked:bg-leaf has-checked:font-bold has-checked:text-on-leaf has-focus-visible:outline-3 has-focus-visible:outline-offset-2 has-focus-visible:outline-leaf-deep;
+  }
+  .notice {
+    @apply rounded-field border border-turmeric bg-turmeric-soft px-3 py-2 text-sm;
+  }
+  .error-text {
+    @apply mt-1 text-sm font-bold text-chili;
+  }
+  .text-link {
+    @apply font-bold underline underline-offset-2;
+  }
+  /* a <dialog> used as a side drawer or a bottom sheet */
+  .drawer {
+    @apply m-0 h-dvh max-h-dvh w-5/6 max-w-xs border-r border-line bg-paper text-ink backdrop:bg-ink/40;
+  }
+  .sheet {
+    @apply mx-0 mt-auto mb-0 max-h-3/4 w-full max-w-full rounded-t-sheet border-t border-line bg-card text-ink backdrop:bg-ink/40;
+  }
+}
+
+/* The three dots while Genie works, and the gentle entrance of a new message. */
+@keyframes blink {
+  0%, 80%, 100% { opacity: 0.25; }
+  40% { opacity: 1; }
+}
+@keyframes rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.dots span {
+  animation: blink 1.2s infinite both;
+}
+.dots span:nth-child(2) { animation-delay: 0.2s; }
+.dots span:nth-child(3) { animation-delay: 0.4s; }
+.rise {
+  animation: rise 0.25s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}
