@@ -32,9 +32,9 @@ YES_PHRASES = frozenset(
         # Hinglish
         "haan", "han", "haa", "ha", "haan ji", "ji haan", "haan kar do", "han kar do", "kar do",
         "kardo", "haan kardo", "haan karo", "karo", "haan confirm", "confirm kar do", "place kar do",
-        "order kar do", "yes kar do",
+        "order kar do", "yes kar do", "theek hai", "thik hai", "haan theek hai", "theek hai kar do",
         # Devanagari
-        "हाँ", "हां", "कर दो", "हाँ कर दो", "हां कर दो",
+        "हाँ", "हां", "कर दो", "हाँ कर दो", "हां कर दो", "ठीक है",
     }
 )  # fmt: skip
 NO_PHRASES = frozenset(
@@ -47,7 +47,7 @@ NO_PHRASES = frozenset(
 # they get a re-ask instead of a model turn.
 CONSENT_WORDS = frozenset(
     {"yes", "yeah", "yep", "y", "ok", "okay", "k", "kk", "sure", "fine", "alright", "haan", "han", "ha",
-     "ji", "hmm", "confirm", "go", "please", "pls"}
+     "ji", "hmm", "confirm", "go", "please", "pls", "theek", "thik"}
 )  # fmt: skip
 
 _PUNCT = re.compile(r"[.,!;:]")
