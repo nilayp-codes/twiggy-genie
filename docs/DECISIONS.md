@@ -163,6 +163,19 @@ Alternatives: a text hint inside the result (the model would copy it); a new too
 Why: an empty list must not look the same for "none exists" and "all hidden". Counting only matching dishes keeps the number honest for a city that really has none (Hyderabad has no Chinese: 0).
 Found while testing: my prompt example sentence ("Chinese dishes exist here, but ...") was copied by the model in Hyderabad, where it is false. An example sentence in a prompt gets reused; genie-1.7 has placeholders only.
 
+## D-28 · Web accounts and the REST API · 2026-12-23
+Decision: `POST /api/auth/signup` and `/login` return the same JWT as the eval token. Signup needs email, password, diet and city (no default is safe to guess); name, address, allergens and budget are optional, and a missing address becomes "<city> (city centre)". Passwords are 8+ characters and at most 72 bytes (bcrypt). An unknown email, an eval user and a wrong password give the same `INVALID_CREDENTIALS` after the same bcrypt work; routes are plain `def`, so bcrypt runs on a worker thread. `PUT /api/profile` changes only the fields sent (`"allergens": []` clears, leaving it out keeps), and refuses unknown fields. A new city moves the coordinates, resets the address unless one is sent, and empties the cart; a new diet or allergy removes the dishes that break it; any change of city, address, diet or allergens expires open confirmations. REST routes are thin wrappers over the services; errors are `{code, message, details}` (one status table in `routes/errors.py`), except `/api/eval/token`, whose 422 keeps its old shape. CORS takes `ALLOWED_ORIGINS` and ignores "*". Rate limits are in process memory (signup and login 20/min per IP, eval token 600/min per IP): they reset on restart, and behind the proxy the client IP can be spoofed, so they slow careless abuse only.
+Alternatives: full-replace PUT (an omitted allergen list would silently remove the protection); keeping conflicting dishes in the cart and only blocking at preview; database-backed rate limits.
+
+## D-29 · Live site: two free Gemini models, one shared client · 2026-12-23
+Decision: on Render `LLM_PRIMARY=gemini/gemini-3.5-flash-lite`, `LLM_FALLBACK=gemini/gemini-3.1-flash-lite` (id checked against Google's model list), and no OpenRouter key. Local and eval defaults are unchanged. One `LLMClient` per process: the throttle is per model (12/min each); when the fallback is ready, the primary is never waited for more than 5 s; a used-up daily quota is remembered for 30 minutes; an OpenRouter model with a blank or "unset" key is never called. With the fallback off (evals) it waits as before. Changes D-22 (Haiku fallback on live; with a fallback, the third 8 s backoff step is now skipped).
+Alternatives: Haiku on OpenRouter as the live fallback (paid); a client per request (throttle and quota memory would be useless).
+Not yet verified: no real call to 3.1 Flash-Lite with our tools.
+
+## D-30 · One friendly failure text; a repeated "yes" is safe · 2026-12-23
+Decision: rate limit, spend stop, outage and no model all show "Genie is busy, please try again in a little while. Your cart and this chat are saved."; the reason is only logged. If `place_order` gets no answer (timeout, unreachable) the preview stays open, and the next "yes" reuses the same confirmation id; `CONFIRMATION_USED` is reported as "already placed". Preview events carry neither the confirmation id nor `next_step`.
+Why: the single-use confirmation id is what makes retrying safe.
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
