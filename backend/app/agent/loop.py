@@ -10,6 +10,7 @@ that it stored itself when a preview was shown (gate.py decides when).
 """
 
 import json
+import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -32,6 +33,9 @@ from app.schemas import OrderView, PreviewResult, ProfileView
 EndedBy = Literal["answer", "gate", "step_limit", "budget", "llm_down"]
 REFRESH_CODES = frozenset({"CONFIRMATION_EXPIRED", "CART_CHANGED", "CONFIRMATION_INVALID"})
 CANCELLABLE = frozenset({"PLACED", "ACCEPTED"})
+# The tool call got no answer, so we do not know whether it ran.
+NO_ANSWER_CODES = frozenset({"TOOL_TIMEOUT", "TOOL_UNAVAILABLE"})
+logger = logging.getLogger(__name__)
 PREVIEW_MARKER = "[The system then showed the user the order preview and asked for their confirmation.]"
 CANCEL_MARKER = "[The system then asked the user to confirm the cancellation.]"
 
@@ -125,16 +129,18 @@ class Genie:
         await self._refresh_profile(st)
         decision = gate.decide(st, user_text, self._now())
         if decision.drop_pending:
-            _forget_open_questions(st)
+            st.forget_open_questions()
         try:
             if decision.kind == "model":
                 text, ended = await self._model_turn(st, ctx, user_text)
             else:
                 text, ended = await self._gate_turn(st, ctx, decision, user_text), "gate"
         except BudgetExceeded as exc:
-            text, ended = self._close_failed_turn(st, ctx, str(exc)), "budget"
-        except (LLMUnavailable, LLMRequestError):
-            text, ended = self._close_failed_turn(st, ctx, render.LLM_DOWN_TEXT), "llm_down"
+            logger.warning("turn stopped by the spend guard: %s", exc)  # never shown to the user
+            text, ended = self._close_failed_turn(st, ctx, render.BUSY_TEXT), "budget"
+        except (LLMUnavailable, LLMRequestError) as exc:
+            logger.warning("turn ended, no model: %s", exc)
+            text, ended = self._close_failed_turn(st, ctx, render.BUSY_TEXT), "llm_down"
         await emit(TextOut(text=text))
         await emit(self._done(ended, ctx))
         return TurnResult(
@@ -210,7 +216,7 @@ class Genie:
         except ValidationError:
             return ToolResult.failure("TOOL_ERROR", "preview_order returned something unexpected; nothing is pending.").text
         notes = self._show_preview(st, ctx, pv)
-        await ctx.emit(PreviewShown(preview=pv.model_dump(mode="json", exclude={"confirmation_id"}), notes=notes))
+        await ctx.emit(PreviewShown(preview=_public_preview(pv), notes=notes))
         # The model reads the facts, not the confirmation id and not the "call place_order" hint.
         view = pv.model_dump(mode="json", exclude={"confirmation_id", "next_step"})
         view["next_step"] = "The system now shows this preview to the user and asks for their yes. Do not ask again and do not say it is placed."
@@ -266,7 +272,7 @@ class Genie:
         elif kind == "refresh_preview":
             text = await self._refresh_preview(st, ctx, "That preview has expired, so here is a fresh one.")
         elif kind == "decline_order":
-            _forget_open_questions(st)
+            st.forget_open_questions()
             st.limits = Limits()  # a declined order ends that request: its limits no longer apply
             text = render.declined_order()
         elif kind == "cancel" and cancel is not None:
@@ -288,24 +294,28 @@ class Genie:
         res = await self._call(ctx, "place_order", args)
         if res.ok:
             order = OrderView.model_validate(res.data)
-            _forget_open_questions(st)
-            st.limits = Limits()  # the order is done: its limits no longer apply (D-23)
-            st.cart_items = 0
+            _order_done(st)
             ctx.placed_order_id = order.order_id
             return render.render_order(order)
-        if res.data.get("code") in REFRESH_CODES:
+        code = res.data.get("code")
+        if code in REFRESH_CODES:
             return await self._refresh_preview(st, ctx, "That preview is no longer valid (the cart or the time changed), so here is a fresh one.")
-        _forget_open_questions(st)
+        if code == "CONFIRMATION_USED":  # it was placed, but we never saw or saved the answer
+            _order_done(st)
+            return render.ALREADY_PLACED_TEXT
+        if code in NO_ANSWER_CODES:
+            return render.UNCONFIRMED_TEXT  # the preview stays open: the next yes reuses the same id
+        st.forget_open_questions()
         return render.render_error(res.data)
 
     async def _refresh_preview(self, st: ConversationState, ctx: _Turn, intro: str) -> str:
         res = await self._call(ctx, "preview_order", {})
         if not res.ok:
-            _forget_open_questions(st)
+            st.forget_open_questions()
             return render.render_error(res.data)
         pv = PreviewResult.model_validate(res.data)
         notes = self._show_preview(st, ctx, pv)
-        await ctx.emit(PreviewShown(preview=pv.model_dump(mode="json", exclude={"confirmation_id"}), notes=notes))
+        await ctx.emit(PreviewShown(preview=_public_preview(pv), notes=notes))
         return f"{intro}\n\n{ctx.preview_text}"
 
     async def _cancel(self, st: ConversationState, ctx: _Turn, cancel: PendingCancel) -> str:
@@ -373,7 +383,7 @@ class Genie:
         new = ProfileView.model_validate(res.data)
         old = st.profile
         if old is not None and (old.diet, sorted(old.allergens), old.city) != (new.diet, sorted(new.allergens), new.city):
-            _forget_open_questions(st)
+            st.forget_open_questions()
         st.profile = new
 
     @staticmethod
@@ -415,7 +425,12 @@ def _forget_preview(st: ConversationState, ctx: _Turn) -> None:
     ctx.preview_text = None
 
 
-def _forget_open_questions(st: ConversationState) -> None:
-    st.pending_preview = None
-    st.pending_cancel = None
-    st.high_value_asked = False
+def _order_done(st: ConversationState) -> None:
+    st.forget_open_questions()
+    st.limits = Limits()  # the order is done: its limits no longer apply (D-23)
+    st.cart_items = 0
+
+
+def _public_preview(pv: PreviewResult) -> dict[str, Any]:
+    """What may leave the server: no confirmation id, and not the hint that tells a tool caller to use it."""
+    return pv.model_dump(mode="json", exclude={"confirmation_id", "next_step"})

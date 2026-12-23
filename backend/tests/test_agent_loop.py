@@ -432,7 +432,8 @@ async def test_budget_stop_ends_the_turn_with_a_clear_message_and_a_valid_histor
     llm.ledger.record(FALLBACK, 1, 1, 1.85, 1)
     rig = Rig(llm=llm)
     result = await rig.say("hi")
-    assert result.ended_by == "budget" and "budget" in result.text.lower() and fake.calls == []
+    assert result.ended_by == "budget" and result.text == render.BUSY_TEXT and fake.calls == []
+    assert "budget" not in result.text.lower() and "$" not in result.text
     assert rig.state.messages[-1]["role"] == "assistant"
 
 
@@ -440,7 +441,7 @@ async def test_all_models_down_is_a_polite_message_not_a_crash(tmp_path: Path) -
     llm, _, _ = make_llm(tmp_path, [rate_limit()] * 8)
     rig = Rig(llm=llm)
     result = await rig.say("hi")
-    assert result.ended_by == "llm_down" and result.text == render.LLM_DOWN_TEXT
+    assert result.ended_by == "llm_down" and result.text == render.BUSY_TEXT
 
 
 # ---- events and records -----------------------------------------------------------------------
@@ -467,3 +468,24 @@ async def test_the_history_holds_a_marker_not_the_rendered_preview() -> None:
     assert "showed the user the order preview" in stored and "I picked the Pav Bhaji." in stored
     await rig.say("what else is nearby?")  # the model's next call must not see the rendered block either
     assert "Order preview from" not in json.dumps(rig.llm.calls[-1]["messages"])
+
+
+# ---- "yes" is safe to repeat (D-30) -----------------------------------------------------------
+
+
+async def test_no_answer_from_place_order_keeps_the_preview_and_a_second_yes_places_once() -> None:
+    rig = Rig(*order_steps())
+    await rig.say("order pav bhaji")
+    rig.shop.force["place_order"] = ToolResult.failure("TOOL_TIMEOUT", "no answer")
+    first = await rig.say("yes")
+    assert first.text == render.UNCONFIRMED_TEXT and first.state.pending_preview is not None
+    second = await rig.say("yes")
+    assert second.placed_order_id == "ORD-1" and rig.shop.orders == ["ORD-1"]
+
+
+async def test_an_already_used_confirmation_says_the_order_was_placed() -> None:
+    rig = Rig(*order_steps())
+    await rig.say("order pav bhaji")
+    rig.shop.force["place_order"] = ToolResult.failure("CONFIRMATION_USED", "used")
+    result = await rig.say("yes")
+    assert result.text == render.ALREADY_PLACED_TEXT and result.state.pending_preview is None

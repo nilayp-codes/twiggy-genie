@@ -82,7 +82,14 @@ STEP_LIMIT_TEXT = (
     "That is taking more steps than I allow myself in one go, so I am stopping here. "
     "Tell me what to do next, or ask again in a simpler way."
 )
-LLM_DOWN_TEXT = "I could not reach my language model just now. Please try again in a moment. Nothing was ordered."
+# One friendly line for every outage: busy, spend limit, model down, ordering system unreachable. The
+# real reason is logged on the server; a user can do nothing with it.
+BUSY_TEXT = "Genie is busy, please try again in a little while. Your cart and this chat are saved."
+ALREADY_PLACED_TEXT = "That order was already placed, so I have not placed it again. You will find it in your orders."
+UNCONFIRMED_TEXT = (
+    "I could not confirm that the order went through. Reply \"yes\" again in a moment: "
+    "the same order can never be placed twice."
+)
 
 
 # ---- cleaning the model's own text ------------------------------------------------------------
