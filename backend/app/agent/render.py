@@ -104,6 +104,11 @@ _TEXT: dict[str, dict[Lang, str]] = {
         "hinglish": "Woh preview ab valid nahi hai (cart ya time badal gaya), yeh naya preview hai.",
         "hi": "वह प्रीव्यू अब मान्य नहीं है (कार्ट या समय बदल गया), यह नया प्रीव्यू है।",
     },
+    "cart_unchanged": {
+        "en": "I have not changed your cart. Tell me the change again, naming the dish.",
+        "hinglish": "Maine aapka cart nahi badla hai. Dish ka naam lekar change dobara bataiye.",
+        "hi": "मैंने आपका कार्ट नहीं बदला है। डिश का नाम लेकर बदलाव फिर बताएँ।",
+    },
     "what_food": {
         "en": "What do you feel like eating: a particular dish, a cuisine, or something spicy, sweet or light?",
         "hinglish": "Aaj kya khaane ka mann hai: koi dish, cuisine, ya kuch teekha, meetha ya halka?",

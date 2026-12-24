@@ -350,3 +350,48 @@ def test_a_dessert_shop_keeps_its_menu_and_every_name_is_in_the_data() -> None:
 
 def test_amounts_use_indian_grouping() -> None:
     assert [indian(n) for n in (0, 999, 2310, 100000, 12345678)] == ["0", "999", "2,310", "1,00,000", "1,23,45,678"]
+
+
+# ---- a change that was not made is not claimed -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Par aapka Mysore Masala Dosa (Regular) ka quantity 2 kar diya hai.",
+        "Aapka Mysore Masala Dosa (Regular) ka order ab 2 ho gaya hai, kya ise confirm karun?",
+        "I made it two for you.", "I've added a lassi.", "Your cart is now two dosas.", "Maine lassi add kar di, cart mein daal diya.",
+        "लस्सी जोड़ दी है।",
+    ],
+)  # fmt: skip
+def test_saying_a_change_was_made_is_noticed(text: str) -> None:
+    assert grounding.false_actions(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Peanut wala kuch add nahi kiya.", "I have not changed your cart.", "Should I add a lassi?", "I added nothing with peanut, no.",
+        "Here are three dosas you can add.", "Kya main 2 kar doon?", "I picked the masala dosa.", "Aap 'haan' likhiye to order ho jayega.",
+    ],
+)  # fmt: skip
+def test_offers_questions_and_refusals_are_not_claims(text: str) -> None:
+    assert grounding.false_actions(text) == []
+
+
+async def test_a_claimed_change_is_made_on_the_rewrite() -> None:
+    rig = Rig(
+        say("Quantity 2 kar diya hai."),
+        call(("add_to_cart", {"dish_id": "D2710", "qty": 2})),
+        call(("preview_order", {})),
+        say("Quantity 2 kar diya hai."),
+    )
+    result = await rig.say("isko 2 kar do")
+    assert rig.shop.qty == 2 and "kar diya" in result.text and "nahi badla" not in result.text
+
+
+async def test_a_claim_that_stays_false_is_cut_and_code_says_so() -> None:
+    rig = Rig(say("I made it two."), say("I made it two."))
+    result = await rig.say("make it 2")
+    assert result.text.startswith("I have not changed your cart.") and "made it two" not in result.text
+    assert rig.shop.qty == 0

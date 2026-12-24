@@ -7,7 +7,8 @@ menu has):
   * an offer ("try ...", "instead", "how about") that names no dish a tool returned;
   * "cheaper" / "sasta" about a dish that the tools' prices show is not;
   * "best rated", "fastest" or "mildest" about a dish that the tools' numbers beat;
-  * Hindi letters inside Latin text (found in script.py, flagged here).
+  * Hindi letters inside Latin text (found in script.py, flagged here);
+  * "I made it two" / "kar diya" in a turn where no cart tool succeeded.
   * more than 3 dishes with prices the model wrote itself (found in listing.py, flagged here).
 Each gets ONE rewrite request per turn (loop.py). If the rewrite is still wrong, the offending
 sentences are cut out, so a made-up dish never reaches the user.
@@ -43,10 +44,11 @@ class Problem:
     false_claims: tuple[str, ...] = ()  # sentences the tools' numbers contradict (cheaper, best rated...)
     long_list: bool = False  # more than 3 dishes with prices the model wrote itself
     stray_script: tuple[str, ...] = ()  # words in the wrong script ("behtरीन")
+    false_actions: tuple[str, ...] = ()  # sentences saying the cart changed when nothing did
 
     def __bool__(self) -> bool:
         return (
-            bool(self.unknown_ids or self.false_claims or self.stray_script)
+            bool(self.unknown_ids or self.false_claims or self.stray_script or self.false_actions)
             or self.vague_offer or self.degenerate or self.long_list
         )  # fmt: skip
 
@@ -200,6 +202,27 @@ def false_superlatives(
     return false
 
 
+# ---- "I changed your cart" ----------------------------------------------------------------------
+
+# Saying a change was MADE. The loop asks only when no cart or order tool succeeded in the turn.
+_ACTION_CLAIM = re.compile(
+    r"\bI(?:'ve| have)?(?: just)? (?:added|updated|changed|removed|increased|reduced|swapped|replaced|doubled|made (?:it|that|them|your))\b|"
+    r"\b(?:has|have) been (?:added|updated|changed|removed)\b|\b(?:quantity|order|cart)\b[^.!?]*\b(?:is|are) now\b|"
+    r"\b(?:add|update|change|remove|order|quantity|badal|hata|daal|double)\b[^.!?]*\b(?:diya|diye|dia)\b|"
+    r"\b(?:add|update|change|remove) (?:kiya|kiye|kar liya)\b|\b(?:quantity|order|cart)\b[^.!?]*\bho (?:gaya|gayi|gaye|chuka)\b|"
+    r"(?:जोड़|बदल|हटा|डाल) (?:दिया|दिए|दी)|(?:क्वांटिटी|ऑर्डर|कार्ट)[^।.!?]*(?:कर दिया|कर दी|हो गया|हो गई)",
+    re.I,
+)
+_NOT_DONE = re.compile(r"\b(?:not|nothing|nahi|nahin|never|cannot|no)\b|n't\b|नहीं|\?\s*$", re.I)
+_CLAUSES = re.compile(r"[,;]|\b(?:but|par|lekin)\b|लेकिन|पर ", re.I)
+
+
+def false_actions(text: str) -> list[str]:
+    """Sentences that say something was done. A clause that says it was not done does not count."""
+    sentences = [s for line in text.splitlines() for s in SENTENCE_END.split(line)]
+    return [s for s in sentences if any(_ACTION_CLAIM.search(c) and not _NOT_DONE.search(c) for c in _CLAUSES.split(s))]
+
+
 def _cut_claim(line: str, claim: str) -> str:
     """Drop a false claim. On an option line only the reason after the dash goes, not the dish."""
     if claim not in line:
@@ -220,6 +243,12 @@ def check(text: str, seen_ids: set[str], seen_names: set[str], *, expect_text: b
 
 
 def correction_note(p: Problem) -> str:
+    if p.false_actions:
+        return NOTE_HEAD + (
+            f"Your reply says something was done (\"{' '.join(p.false_actions)}\"), but no cart tool succeeded in "
+            "this turn, so the cart has NOT changed. If the user asked for a change, make it now with update_cart_item "
+            "or add_to_cart and then call preview_order. Otherwise do not say it was done. Then write your reply again."
+        )
     if p.unknown_ids:
         return NOTE_HEAD + (
             f"Your reply named dish id(s) {', '.join(sorted(p.unknown_ids))} that no tool returned in this "

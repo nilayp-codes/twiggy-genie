@@ -121,6 +121,7 @@ class _Turn:
     read_back: set[str] = field(default_factory=set)  # dishes of a cart or order result read this turn
     refused: list[dict[str, Any]] = field(default_factory=list)  # details of cart calls the profile blocked
     no_usual: bool = False  # the message named a usual and there is no past order
+    acted: bool = False  # a cart or order tool succeeded, so the reply may say what was done
     dessert_ok: bool = False  # something sweet was asked for, now or just before
 
 
@@ -274,6 +275,7 @@ class Genie:
         """Code-side bookkeeping after a tool ran: limits, clearing a stale preview, storing a new one."""
         if not res.ok:
             return res.text
+        ctx.acted = ctx.acted or name in CART_CHANGING or name == "track_order"
         if name in ("search_restaurants", "get_menu"):
             return self._after_search(st, ctx, name, args, res.data)
         _remember(st, res.data)
@@ -524,13 +526,20 @@ class Genie:
         claims += grounding.false_superlatives(text, st.dishes, [ids for ids, _ in ctx.searches], on_screen, st.restaurants)
         long_list = listing.too_many(text, st, ctx.read_back | set(st.cart_ids))
         stray = script.stray_words(text, ctx.lang)
-        return replace(problem, false_claims=tuple(dict.fromkeys(claims)), long_list=long_list, stray_script=stray)
+        acts = () if ctx.acted else tuple(grounding.false_actions(text))
+        return replace(problem, false_claims=tuple(dict.fromkeys(claims)), long_list=long_list, stray_script=stray, false_actions=acts)
 
     def _repaired(self, st: ConversationState, ctx: _Turn, text: str, problem: grounding.Problem) -> str:
         """The reply when the one rewrite did not fix it: a long list is rebuilt, bad sentences are cut."""
         if problem.long_list:
             text = listing.as_option_lines(text, st, ctx.read_back | set(st.cart_ids))
-        return grounding.repair(text, problem)
+        if not problem.false_actions:
+            return grounding.repair(text, problem)
+        # The claim goes and code says the truth, so the user does not think the change was made.
+        for claim in problem.false_actions:
+            text = text.replace(claim, "")
+        rest = grounding.repair(text.strip(), problem) if text.strip() else ""
+        return f"{render.say('cart_unchanged', ctx.lang)}\n{rest}".strip()
 
     def _close_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
         """End a turn without a last model reply: keep the history valid and show any preview opened this turn."""
