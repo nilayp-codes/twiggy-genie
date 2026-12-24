@@ -53,7 +53,10 @@ def as_of_today(db: Session, user: User, order: Order) -> tuple[list[CartItemVie
         verdict = dish_allowed(user, dish)
         blocked = blocked or (None if verdict.ok else verdict.message)
         qty = int(item["qty"])
-        items.append(CartItemView(dish_id=dish.id, name=dish.name, price=dish.price, qty=qty, line_total=dish.price * qty))
+        total = dish.price * qty
+        items.append(
+            CartItemView(dish_id=dish.id, name=dish.name, price=dish.price, qty=qty, line_total=total, veg_type=dish.veg_type)
+        )
     return items, blocked
 
 

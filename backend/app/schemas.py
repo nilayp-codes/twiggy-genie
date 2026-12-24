@@ -180,6 +180,7 @@ class CartItemView(BaseModel):
     price: int
     qty: int
     line_total: int
+    veg_type: str | None = None  # veg | egg | nonveg; None only for a dish that is gone from the menu
 
 
 class CartView(BaseModel):
@@ -402,6 +403,27 @@ class ToolTrace(BaseModel):
     summary: str
 
 
+class OptionView(BaseModel):
+    """One dish offered in a reply, for a screen that draws it as a row."""
+
+    number: int
+    dish_id: str
+    name: str
+    restaurant: str
+    price: int
+    eta_min: int | None
+    veg_type: str | None
+    extra: str  # "rated 4.5 · spice 2/5" or the short reason; "" when there is none
+    line: str  # the line of the reply's text that this row replaces
+
+
+class QuickReply(BaseModel):
+    """A button under the newest reply. Tapping it sends `message` as an ordinary chat message."""
+
+    label: str
+    message: str
+
+
 class MessageView(BaseModel):
     id: int
     role: str
@@ -409,6 +431,8 @@ class MessageView(BaseModel):
     tools: list[ToolTrace]
     preview: dict[str, Any] | None
     confirm_total: int | None = None  # this reply asked for the second "yes" on this amount
+    options: list[OptionView] = []
+    quick: list[QuickReply] = []
     created_at: datetime
 
 

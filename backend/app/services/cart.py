@@ -76,6 +76,7 @@ def item_views(state: CartState) -> list[CartItemView]:
             price=line.dish.price,
             qty=line.item.qty,
             line_total=line.dish.price * line.item.qty,
+            veg_type=line.dish.veg_type,
         )
         for line in state.lines
     ]

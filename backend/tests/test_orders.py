@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.errors import DomainError, ErrorCode
-from app.models import Dish, Order, User
+from app.models import Dish, Order, Restaurant, User
 from app.schemas import OrderView
 from app.services.cart import add_to_cart, update_cart_item, view_cart
 from app.services.confirmation import preview_order
@@ -246,3 +246,22 @@ def test_no_minutes_left_once_an_order_is_over(shop: Session) -> None:
     assert track_order(shop, user, delivered.order_id, now=T0 + timedelta(days=1)).minutes_left is None
     cancelled = place(shop, user, at=T0)
     assert cancel_order(shop, user, cancelled.order_id, now=T0).minutes_left is None
+
+
+@pytest.mark.parametrize("veg_type", ["veg", "egg", "nonveg"])
+def test_every_item_says_veg_egg_or_nonveg(shop: Session, veg_type: str) -> None:
+    dish = shop.scalars(
+        select(Dish).join(Restaurant).where(Dish.veg_type == veg_type, Restaurant.city == "Bengaluru", Restaurant.is_open)
+    ).first()
+    assert dish is not None
+    user = new_user(shop, diet="nonveg", allergens=[])
+    assert add_to_cart(shop, user, dish.id, now=T0).items[0].veg_type == veg_type
+    preview = preview_order(shop, user, now=T0)
+    assert preview.items[0].veg_type == veg_type
+    order = place_order(shop, user, preview.confirmation_id, now=T0)
+    assert order.items[0].veg_type == veg_type
+    row = stored(shop, order.order_id)  # an order from before the type was stored
+    row.items = [{k: v for k, v in row.items[0].items() if k != "veg_type"}]
+    shop.commit()
+    assert track_order(shop, user, order.order_id).items[0].veg_type == veg_type
+    assert list_orders(shop, user)[0].items[0].veg_type == past_orders(shop, user)[0].items[0].veg_type == veg_type

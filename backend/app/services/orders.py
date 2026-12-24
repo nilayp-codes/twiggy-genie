@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from app.clock import as_utc, utcnow
 from app.config import get_settings
 from app.errors import DomainError, ErrorCode
-from app.models import Confirmation, Order, Restaurant, User
+from app.models import Confirmation, Dish, Order, Restaurant, User
 from app.schemas import CartItemView, OrderHistoryItem, OrderView
 from app.services import cart as cart_service
 from app.services import reorder
@@ -124,6 +124,14 @@ def _sim(order: Order, now: datetime) -> SimResult:
     )
 
 
+def _item_view(db: Session, item: dict[str, Any]) -> CartItemView:
+    """An order keeps the items as they were sold. Orders from before veg_type was stored look it up."""
+    view = CartItemView.model_validate(item)
+    if view.veg_type is None and (dish := db.get(Dish, view.dish_id)) is not None:
+        view.veg_type = dish.veg_type
+    return view
+
+
 def _order_view(db: Session, order: Order, now: datetime) -> OrderView:
     restaurant = db.get(Restaurant, order.restaurant_id)
     sim = _sim(order, now)
@@ -132,7 +140,7 @@ def _order_view(db: Session, order: Order, now: datetime) -> OrderView:
         status=sim.status.value,
         restaurant_id=order.restaurant_id,
         restaurant_name=restaurant.name if restaurant else "",
-        items=[CartItemView.model_validate(i) for i in order.items],
+        items=[_item_view(db, i) for i in order.items],
         total=order.total,
         eta_min=order.eta_min,
         delivery_address=order.delivery_address,
