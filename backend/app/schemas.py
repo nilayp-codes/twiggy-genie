@@ -227,9 +227,29 @@ class UsualOrder(BaseModel):
 
     restaurant_id: str
     restaurant_name: str
-    items: list[CartItemView]  # price is the price at the last order
+    items: list[CartItemView]  # today's prices
     times_ordered: int
     last_ordered_at: datetime
+    total: int  # of `items`
+    blocked: str | None  # why it cannot be ordered now (city, closed, diet, allergen); None: it can
+    message: str  # saying this in the chat orders exactly this again
+
+
+class UsualCard(BaseModel):
+    """What an empty chat offers a user who has ordered before."""
+
+    kind: Literal["usual", "again"]
+    order: UsualOrder
+
+
+class UsualCardResult(BaseModel):
+    card: UsualCard | None
+
+
+class OrderHistoryItem(OrderView):
+    """REST only: an order in the list, with the chat message that orders it again."""
+
+    reorder_message: str
 
 
 # ---- Profile and usual orders (extra MCP tools).
@@ -245,6 +265,7 @@ class ProfileView(BaseModel):
 
 class UsualOrdersResult(BaseModel):
     orders: list[UsualOrder]  # most-ordered first; may be empty for a new user
+    last: UsualOrder | None = None  # the most recent one, however often it was ordered
 
 
 # ---- REST accounts, profile and cart (the web app; MCP has its own tool arguments).

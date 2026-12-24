@@ -103,6 +103,66 @@ _TEXT: dict[str, dict[Lang, str]] = {
         "hinglish": "Woh preview ab valid nahi hai (cart ya time badal gaya), yeh naya preview hai.",
         "hi": "वह प्रीव्यू अब मान्य नहीं है (कार्ट या समय बदल गया), यह नया प्रीव्यू है।",
     },
+    "usual_none": {
+        "en": "You have no past orders yet, so there is nothing to repeat. What would you like to eat?",
+        "hinglish": "Aapka abhi tak koi purana order nahi hai. Kya khaana chahenge?",
+        "hi": "आपका अभी तक कोई पुराना ऑर्डर नहीं है। क्या खाना चाहेंगे?",
+    },
+    "usual_missing": {
+        "en": "I could not find that order among your past orders. Tell me what you would like.",
+        "hinglish": "Woh order aapke purane orders mein nahi mila. Bataiye kya chahiye.",
+        "hi": "वह ऑर्डर आपके पुराने ऑर्डर में नहीं मिला। बताएँ क्या चाहिए।",
+    },
+    "usual_intro": {
+        "en": "Here is your usual from {name}.",
+        "hinglish": "Yeh raha {name} se aapka usual.",
+        "hi": "यह रहा {name} से आपका हमेशा वाला ऑर्डर।",
+    },
+    "last_intro": {
+        "en": "Here is your last order from {name}.",
+        "hinglish": "Yeh raha {name} se aapka pichla order.",
+        "hi": "यह रहा {name} से आपका पिछला ऑर्डर।",
+    },
+    "again_intro": {
+        "en": "Here is that order from {name} again.",
+        "hinglish": "{name} se wahi order dobara.",
+        "hi": "{name} से वही ऑर्डर दोबारा।",
+    },
+    "usual_which": {
+        "en": "You have ordered these equally often. Which one? Reply with its number.",
+        "hinglish": "Yeh dono barabar baar order hue hain. Kaunsa chahiye? Uska number likhiye.",
+        "hi": "ये बराबर बार ऑर्डर हुए हैं। कौन सा चाहिए? उसका नंबर लिखें।",
+    },
+    "usual_blocked": {
+        "en": "I cannot order {what} from {name} now: {reason}",
+        "hinglish": "{name} se {what} abhi order nahi ho sakta: {reason}",
+        "hi": "{name} से {what} अभी ऑर्डर नहीं हो सकता: {reason}",
+    },
+    "usual_offer_one": {
+        "en": "You have also ordered this before: {what} from {name}, Rs {total}. Reply \"yes\" for it, or tell me what you would like.",
+        "hinglish": "Aapne yeh bhi order kiya tha: {name} se {what}, Rs {total}. Chahiye to \"haan\" likhiye, ya bataiye kya chahiye.",
+        "hi": "आपने यह भी ऑर्डर किया था: {name} से {what}, Rs {total}। चाहिए तो \"हाँ\" लिखें, या बताएँ क्या चाहिए।",
+    },
+    "usual_offer": {
+        "en": "These past orders of yours are still possible. Reply with a number.",
+        "hinglish": "Aapke yeh purane order abhi ho sakte hain. Number likhiye.",
+        "hi": "आपके ये पुराने ऑर्डर अभी हो सकते हैं। नंबर लिखें।",
+    },
+    "usual_replace": {
+        "en": "Your cart already has {have}. Replace it with {what} from {name}? Reply \"yes\" to replace it, or tell me what to change.",
+        "hinglish": "Cart mein pehle se {have} hai. Ise hata kar {name} se {what} rakh doon? \"haan\" likhiye, ya bataiye kya badalna hai.",
+        "hi": "कार्ट में पहले से {have} है। इसे हटाकर {name} से {what} रख दूँ? \"हाँ\" लिखें, या बताएँ क्या बदलना है।",
+    },
+    "usual_reask": {
+        "en": "Should I replace your cart? Reply \"yes\" to replace it, or \"no\" to keep it.",
+        "hinglish": "Cart badal doon? Badalne ke liye \"haan\" likhiye, rakhne ke liye \"nahi\".",
+        "hi": "कार्ट बदल दूँ? बदलने के लिए \"हाँ\" लिखें, रखने के लिए \"नहीं\"।",
+    },
+    "usual_kept": {
+        "en": "Okay, your cart stays as it is. Tell me what you would like.",
+        "hinglish": "Theek hai, cart waisa hi hai. Bataiye kya chahiye.",
+        "hi": "ठीक है, कार्ट वैसा ही है। बताएँ क्या चाहिए।",
+    },
     "placed": {
         "en": "Order placed. Order id: {order_id}",
         "hinglish": "Order place ho gaya. Order id: {order_id}",

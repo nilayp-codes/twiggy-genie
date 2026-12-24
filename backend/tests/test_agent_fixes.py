@@ -240,8 +240,13 @@ def test_prompt_version_is_bumped_and_the_new_rules_are_in_it() -> None:
     assert "Only offer or suggest dishes that a tool returned" in prompt and "ask NOTHING" in prompt
 
 
+def version_of(name: str) -> tuple[int, ...]:
+    """"genie-1.10" -> (1, 10). As strings, "1.10" sorts before "1.7"."""
+    return tuple(int(part) for part in name.removeprefix("genie-").split("."))
+
+
 def test_prompt_1_6_tells_the_model_to_read_hidden_count() -> None:
-    assert PROMPT_VERSION >= "genie-1.7"
+    assert version_of(PROMPT_VERSION) >= (1, 7)
     prompt = build_system_prompt(None)
     assert "hidden_count" in prompt and "hidden_reasons" in prompt
     assert "hidden_count is 0, the city has nothing like that" in prompt

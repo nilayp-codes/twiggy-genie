@@ -4,7 +4,6 @@ place_order is the one door to creating an order. It needs a valid confirmation 
 from preview_order, and runs in a single transaction.
 """
 
-from collections import Counter
 from datetime import datetime
 from typing import Any
 
@@ -16,8 +15,9 @@ from app.clock import as_utc, utcnow
 from app.config import get_settings
 from app.errors import DomainError, ErrorCode
 from app.models import Confirmation, Order, Restaurant, User
-from app.schemas import CartItemView, OrderView, UsualOrder
+from app.schemas import CartItemView, OrderHistoryItem, OrderView
 from app.services import cart as cart_service
+from app.services import reorder
 from app.services.simulator import CANCELLABLE, SimResult, compute_status
 
 
@@ -171,40 +171,14 @@ def cancel_order(db: Session, user: User, order_id: str, now: datetime | None = 
 # ------------------------------------------------------------ history
 
 
-def list_orders(db: Session, user: User, now: datetime | None = None) -> list[OrderView]:
+def list_orders(db: Session, user: User, now: datetime | None = None) -> list[OrderHistoryItem]:
     """The user's own orders, newest first."""
     now = now or utcnow()
     orders = db.scalars(select(Order).where(Order.user_id == user.id).order_by(Order.placed_at.desc()))
-    return [_order_view(db, o, now) for o in orders]
-
-
-def _combo(order: Order) -> tuple[str, tuple[tuple[str, int], ...]]:
-    """What makes two orders "the same": restaurant plus the (dish, qty) pairs."""
-    return order.restaurant_id, tuple(sorted((i["dish_id"], i["qty"]) for i in order.items))
-
-
-def usual_orders(db: Session, user: User, limit: int = 3) -> list[UsualOrder]:
-    """Most frequent restaurant + items combinations in past, non-cancelled orders (G2)."""
-    orders = list(
-        db.scalars(
-            select(Order).where(Order.user_id == user.id, Order.cancelled_at.is_(None)).order_by(Order.placed_at)
-        )
-    )
-    counts = Counter(_combo(o) for o in orders)
-    latest = {_combo(o): o for o in orders}  # ordered by placed_at, so the last write is the newest
-    ranked = sorted(counts, key=lambda k: (-counts[k], -as_utc(latest[k].placed_at).timestamp()))
-    result: list[UsualOrder] = []
-    for k in ranked[: max(0, limit)]:
-        order = latest[k]
-        restaurant = db.get(Restaurant, order.restaurant_id)
-        result.append(
-            UsualOrder(
-                restaurant_id=order.restaurant_id,
-                restaurant_name=restaurant.name if restaurant else "",
-                items=[CartItemView.model_validate(i) for i in order.items],
-                times_ordered=counts[k],
-                last_ordered_at=as_utc(order.placed_at),
-            )
-        )
+    result: list[OrderHistoryItem] = []
+    for order in orders:
+        view = _order_view(db, order, now)
+        items, _ = reorder.as_of_today(db, user, order)
+        message = reorder.order_message(items, view.restaurant_name)
+        result.append(OrderHistoryItem(**view.model_dump(), reorder_message=message))
     return result
-

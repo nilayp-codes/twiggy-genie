@@ -12,7 +12,8 @@ from app.models import Dish, Order, User
 from app.schemas import OrderView
 from app.services.cart import add_to_cart, update_cart_item, view_cart
 from app.services.confirmation import preview_order
-from app.services.orders import cancel_order, list_orders, place_order, track_order, usual_orders
+from app.services.orders import cancel_order, list_orders, place_order, track_order
+from app.services.reorder import past_orders
 from tests.shop import D1, R1, R2, T0, find_dish, new_user
 
 
@@ -174,7 +175,7 @@ def test_list_orders_is_newest_first_and_only_mine(shop: Session) -> None:
     assert [o.order_id for o in listed] == [second.order_id, first.order_id]
 
 
-# ------------------------------------------------------------ usual_orders
+# ------------------------------------------------------------ past_orders (usual, order again)
 
 
 def test_usual_orders_ranks_repeated_combos(shop: Session) -> None:
@@ -187,16 +188,14 @@ def test_usual_orders_ranks_repeated_combos(shop: Session) -> None:
         place(shop, user, dish_id, qty, at=at)
         at += timedelta(hours=1)
 
-    usual = usual_orders(shop, user)
+    usual = past_orders(shop, user)[:3]
     assert [(u.restaurant_id, u.times_ordered) for u in usual] == [(R1, 3), (R1, 2), (R2, 1)]
     assert [(i.dish_id, i.qty) for i in usual[0].items] == [(D1, 1)]
     assert [(i.dish_id, i.qty) for i in usual[1].items] == [(D1, 2)]
     assert usual[0].restaurant_name == "Chaat Hub 1"
     assert usual[2].items[0].dish_id == chinese.id  # tie at 1: the most recent order wins the last slot
 
-    assert [u.times_ordered for u in usual_orders(shop, user, limit=1)] == [3]
-    assert len(usual_orders(shop, user, limit=10)) == 4
-    assert usual_orders(shop, user, limit=0) == []
+    assert len(past_orders(shop, user)) == 4
 
 
 def test_usual_orders_ignores_cancelled_orders_and_other_users(shop: Session) -> None:
@@ -207,9 +206,9 @@ def test_usual_orders_ignores_cancelled_orders_and_other_users(shop: Session) ->
     place(shop, user, D1, 1, at=T0 + timedelta(hours=5))
     for i in range(5):
         place(shop, other, D1, 1, at=T0 + timedelta(hours=i))
-    usual = usual_orders(shop, user)
+    usual = past_orders(shop, user)[:3]
     assert [(u.times_ordered, u.items[0].qty) for u in usual] == [(1, 1)]
 
 
 def test_usual_orders_is_empty_without_history(shop: Session) -> None:
-    assert usual_orders(shop, new_user(shop)) == []
+    assert past_orders(shop, new_user(shop)) == []

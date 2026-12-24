@@ -126,3 +126,55 @@ _ALLERGENS = re.compile(r"allerg|\bcontains?\b|peanut|\bnuts?\b|dairy|gluten|\bs
 def asks_allergens(text: str) -> bool:
     """Only then may an option line's reason talk about allergens."""
     return bool(_ALLERGENS.search(text))
+
+
+# ---- "my usual" and "same as last time" (usual.py answers these by code) -----------------------
+
+Past = Literal["usual", "last"]
+_USUAL = re.compile(
+    r"\b(?:my|the|mera|meri|mere|apna|apni|apne|wahi) usual\b|^\W*usual\b|\b(?:as usual|same as usual)\b|"
+    r"\busual (?:order|wala|wali|vala|vali|please|pls|mangwa|mangao|laga|lao|bhej)|"
+    r"\b(?:jo|joh) (?:(?:main|mai|mein|hum|me) )?(?:hamesha|roz|usually) (?:manga|mangw|leta|leti|lete|khata|khati|khate|order)|"
+    r"\b(?:hamesha|roz) (?:wala|wali|wale|vala|vali)\b|हमेशा वाला|जो (?:मैं )?हमेशा|मेरा usual",
+    re.I,
+)
+_LAST = re.compile(
+    r"\bsame (?:as|like) (?:the |my )?(?:last|previous) (?:time|order)\b|\bsame (?:thing|order) as (?:last time|before)\b|"
+    r"\b(?:repeat|reorder|re-order) (?:my |the )?(?:last|previous) (?:order|one)\b|\b(?:last|previous) order (?:again|repeat|dobara|phir se)\b|"
+    r"\b(?:pichli|pichhli) (?:baar|bar) (?:jaisa|jaisi|wala|wali|vala|vali)\b|\b(?:pichla|pichhla) order (?:dobara|phir se|repeat|wapas)\b|"
+    r"\blast time (?:wala|wali|jaisa|jaisi)\b|पिछली बार (?:वाला|जैसा)|पिछला ऑर्डर (?:दोबारा|फिर)",
+    re.I,
+)
+# A question, a refusal or a change ("but less spicy", "and a coke", "make it 2"): the model's job.
+_NOT_JUST_THAT = re.compile(
+    r"\b(cancel|track|status|where|kahan|kab|what|which|kya|kaunsa|show|dikhao|batao|list|don't|dont|not|nahi|mat|"
+    r"but|except|without|instead|lekin|magar|bina|and|also|aur|plus|with|two|three|double|extra|half|less|more|"
+    r"kam|zyada|\d+)\b|नहीं|मत|लेकिन|और",
+    re.I,
+)
+_USUAL_MAX_WORDS = 12
+
+
+def asks_past(text: str) -> Past | None:
+    """Only a message that asks for exactly that order: anything more goes to the model."""
+    if len(text.split()) > _USUAL_MAX_WORDS or _NOT_JUST_THAT.search(text):
+        return None
+    if _LAST.search(text):
+        return "last"
+    return "usual" if _USUAL.search(text) else None
+
+
+_NUMBERS = {
+    "first": 1, "pehla": 1, "pehli": 1, "पहला": 1, "second": 2, "doosra": 2, "dusra": 2, "doosri": 2, "दूसरा": 2,
+    "third": 3, "teesra": 3, "tisra": 3, "teesri": 3, "तीसरा": 3,
+}  # fmt: skip
+_PICK_FILLER = re.compile(r"\b(the|option|number|no|one|wala|wali|vala|vali|please|pls)\b|[.!,]")
+
+
+def picked_number(text: str) -> int | None:
+    """"2", "option 2", "2nd wala", "the second one". None when the message says anything else."""
+    rest = _PICK_FILLER.sub(" ", text.lower()).split()
+    if len(rest) != 1:
+        return None
+    word = re.sub(r"^([1-9])(?:st|nd|rd|th)?$", r"\1", rest[0])
+    return int(word) if word.isdigit() and len(word) == 1 else _NUMBERS.get(word)

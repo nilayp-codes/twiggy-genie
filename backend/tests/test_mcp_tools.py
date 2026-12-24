@@ -110,7 +110,7 @@ def test_update_cart_item_and_usual_orders_and_profile(client: TestClient) -> No
     ok(client, token, "add_to_cart", dish_id=DOSA, qty=3)
     assert ok(client, token, "update_cart_item", dish_id=DOSA, qty=1)["item_count"] == 1
     assert ok(client, token, "update_cart_item", dish_id=DOSA, qty=0)["items"] == []
-    assert ok(client, token, "get_usual_orders") == {"orders": []}
+    assert ok(client, token, "get_usual_orders") == {"orders": [], "last": None}
     profile = ok(client, token, "get_profile")
     assert (profile["diet"], profile["allergens"], profile["city"]) == ("nonveg", ["peanut"], "Bengaluru")
 

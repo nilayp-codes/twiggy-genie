@@ -29,7 +29,7 @@ from app.schemas import (
     UsualOrdersResult,
 )
 from app.services import cart as cart_service
-from app.services import catalog, confirmation, orders
+from app.services import catalog, confirmation, orders, reorder
 
 WORKFLOW = (
     "Twiggy Genie orders food for one signed-in user, in the city and with the diet and allergens "
@@ -210,13 +210,19 @@ def get_profile() -> ProfileView:
         )
 
 
-def get_usual_orders() -> UsualOrdersResult:
-    """The user's most repeated past orders ("my usual"), as restaurant + dishes.
+def get_usual_orders(
+    limit: Annotated[int | None, Field(description="Most combinations to return (default 3, at most 100).")] = None,
+) -> UsualOrdersResult:
+    """The user's past orders as restaurant + dishes: `orders` most often ordered first ("my usual"),
+    `last` the most recent one ("same as last time"). Prices are today's. `blocked` says why one cannot
+    be ordered now (another city, closed, diet or allergen); never offer a blocked one as available.
 
-    Re-ordering still goes through add_to_cart and preview_order: the dishes may have changed price.
+    Re-ordering still goes through add_to_cart and preview_order, which check everything again.
     """
     with caller() as (db, user):
-        return UsualOrdersResult(orders=orders.usual_orders(db, user))
+        past = reorder.past_orders(db, user)
+        keep = 3 if limit is None else max(0, min(limit, 100))
+        return UsualOrdersResult(orders=past[:keep], last=reorder.most_recent(past))
 
 
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)

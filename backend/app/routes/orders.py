@@ -6,8 +6,8 @@ from sqlalchemy.orm import Session
 from app.db import get_db
 from app.models import User
 from app.routes.deps import get_current_user
-from app.schemas import OrderView, PlaceOrderRequest, PreviewResult
-from app.services import confirmation, orders
+from app.schemas import OrderHistoryItem, OrderView, PlaceOrderRequest, PreviewResult, UsualCardResult
+from app.services import confirmation, orders, reorder
 
 router = APIRouter(prefix="/api/orders")
 
@@ -23,8 +23,14 @@ def place(body: PlaceOrderRequest, user: User = Depends(get_current_user), db: S
 
 
 @router.get("")
-def history(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[OrderView]:
+def history(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> list[OrderHistoryItem]:
     return orders.list_orders(db, user)
+
+
+# Above "/{order_id}", or "usual" would be read as an order id.
+@router.get("/usual")
+def usual(user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> UsualCardResult:
+    return UsualCardResult(card=reorder.usual_card(db, user))
 
 
 @router.get("/{order_id}")

@@ -14,7 +14,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from app.agent.reading import Lang
-from app.schemas import ProfileView
+from app.schemas import ProfileView, UsualOrder
 
 
 class Limits(BaseModel):
@@ -51,6 +51,14 @@ class PendingCancel(BaseModel):
     asked_turn: int
 
 
+class PendingUsual(BaseModel):
+    """Past orders code offered in its last reply. Picking one only previews it, so this is not consent."""
+
+    options: list[UsualOrder]  # a number picks one; "yes" picks it when there is only one
+    asked_turn: int
+    replace: bool = False  # the cart holds other food and the question was whether to replace it
+
+
 class ConversationState(BaseModel):
     turn: int = 0
     messages: list[dict[str, Any]] = Field(default_factory=list)  # OpenAI-style, without the system prompt
@@ -60,6 +68,7 @@ class ConversationState(BaseModel):
     pending_preview: PendingPreview | None = None
     high_value_asked: bool = False  # the "are you sure about this amount?" question was asked
     pending_cancel: PendingCancel | None = None
+    pending_usual: PendingUsual | None = None  # answered only by the very next message
     cart_items: int = 0  # items in the cart as of the last cart result; an empty cart means a new request starts
     seen_dish_ids: set[str] = Field(default_factory=set)  # every dish id a tool returned in this conversation
     seen_dish_names: set[str] = Field(default_factory=set)  # and every dish name (lower-case, no "(Large)")
@@ -72,4 +81,5 @@ class ConversationState(BaseModel):
         """Nothing is waiting for a yes any more."""
         self.pending_preview = None
         self.pending_cancel = None
+        self.pending_usual = None
         self.high_value_asked = False

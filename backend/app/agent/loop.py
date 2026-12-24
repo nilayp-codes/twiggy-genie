@@ -2,7 +2,8 @@
 
 One call = one user message:  run_turn(state, text) -> TurnResult (with the new state).
 
-    gate decision  --"model"-->  LLM  <->  tools (up to 8 rounds)  -->  final text
+    gate decision  --"model"-->  about past orders? (usual.py)  --yes-->  code calls the tools, no LLM
+                                 --no-->  LLM  <->  tools (up to 8 rounds)  -->  final text
                    --other----->  code answers (place / cancel / ask again), no LLM
 
 The model never sees `place_order` or `cancel_order`. Code calls them, with the confirmation id
@@ -20,16 +21,16 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from app.agent import gate, grounding, history, listing, reading, render
+from app.agent import gate, grounding, history, listing, reading, render, usual
 from app.agent.budget import BudgetExceeded
 from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
 from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
 from app.agent.mcp_client import ToolClient, ToolResult, ToolSpec
 from app.agent.prompts import build_system_prompt
-from app.agent.state import ConversationState, Limits, PendingCancel, PendingPreview
+from app.agent.state import ConversationState, Limits, PendingCancel, PendingPreview, PendingUsual
 from app.agent.tools import CART_CHANGING, CART_RESULTS, WITHHELD, tools_for_model
 from app.clock import utcnow
-from app.schemas import OrderView, PreviewResult, ProfileView
+from app.schemas import OrderView, PreviewResult, ProfileView, UsualOrder, UsualOrdersResult
 
 EndedBy = Literal["answer", "gate", "step_limit", "budget", "llm_down"]
 REFRESH_CODES = frozenset({"CONFIRMATION_EXPIRED", "CART_CHANGED", "CONFIRMATION_INVALID"})
@@ -164,8 +165,13 @@ class Genie:
         decision = gate.decide(st, user_text, self._now())
         if decision.drop_pending:
             st.forget_open_questions()
+        ended: EndedBy
         try:
-            if decision.kind == "model":
+            job = usual.job_for(st, user_text) if decision.kind == "model" else None
+            st.pending_usual = None  # an offer of past orders is answered by the next message or not at all
+            if job is not None:
+                text, ended = await self._usual_turn(st, ctx, job, user_text), "gate"
+            elif decision.kind == "model":
                 text, ended = await self._model_turn(st, ctx, user_text)
             else:
                 text, ended = await self._gate_turn(st, ctx, decision, user_text), "gate"
@@ -381,6 +387,56 @@ class Genie:
             return render.render_error(res.data)
         ctx.cancelled_order_id = cancel.order_id
         return render.render_cancelled(OrderView.model_validate(res.data), ctx.lang)
+
+    # ---- past orders: "my usual", "same as last time", "Order again" (usual.py) -------------
+
+    async def _usual_turn(self, st: ConversationState, ctx: _Turn, job: usual.Job, user_text: str) -> str:
+        st.messages.append({"role": "user", "content": user_text})
+        st.limits = Limits()  # a new request: an earlier budget or time limit is not about this one
+        shown, note = await self._usual_reply(st, ctx, job)
+        kept = shown.replace(ctx.preview_text, PREVIEW_MARKER) if ctx.preview_text else shown
+        st.messages.append({"role": "assistant", "content": f"{note}\n\n{kept}" if note else kept})
+        return shown
+
+    async def _usual_reply(self, st: ConversationState, ctx: _Turn, job: usual.Job) -> tuple[str, str]:
+        """(what to show, a line for the model's history only)"""
+        if job.kind == "declined":
+            return render.say("usual_kept", ctx.lang), ""
+        if job.kind == "reask" and job.order is not None:
+            st.pending_usual = PendingUsual(options=[job.order], asked_turn=st.turn, replace=True)
+            return render.say("usual_reask", ctx.lang), ""
+        res = await self._call(ctx, "get_usual_orders", {"limit": usual.ALL})
+        if not res.ok:
+            return render.render_error(res.data), ""
+        await self._after_tool(st, ctx, "get_usual_orders", {}, res)
+        choice = usual.choose(job, UsualOrdersResult.model_validate(res.data), ctx.lang)
+        if choice.pick is not None:
+            return await self._reorder(st, ctx, choice.pick, choice.words, replace=job.replace)
+        if choice.offer:
+            st.pending_usual = PendingUsual(options=choice.offer, asked_turn=st.turn)
+        return choice.words, ""
+
+    async def _reorder(
+        self, st: ConversationState, ctx: _Turn, order: UsualOrder, intro: str, *, replace: bool
+    ) -> tuple[str, str]:
+        """Make the cart hold exactly this past order, then preview it. Other food in the cart is only
+        removed after the user agreed."""
+        cart = await self._call(ctx, "view_cart", {})
+        if not cart.ok:
+            return render.render_error(cart.data), ""
+        have = {str(i["dish_id"]): int(i["qty"]) for i in cart.data.get("items", [])}
+        want = {i.dish_id: i.qty for i in order.items}
+        if have and have != want and not replace:
+            st.forget_open_questions()  # one question at a time
+            st.pending_usual = PendingUsual(options=[order], asked_turn=st.turn, replace=True)
+            return usual.replace_question(cart.data, order, ctx.lang), ""
+        st.forget_open_questions()
+        for name, args in [*usual.cart_steps(have, want), ("preview_order", {})]:
+            res = await self._call(ctx, name, args)
+            if not res.ok:
+                return render.render_error(res.data), ""
+            await self._after_tool(st, ctx, name, args, res)  # keeps the cart and preview bookkeeping
+        return f"{intro}\n\n{ctx.preview_text}", usual.history_note(order)
 
     # ---- helpers ----------------------------------------------------------------------------
 

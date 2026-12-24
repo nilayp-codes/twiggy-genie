@@ -59,6 +59,11 @@ def remember(st: ConversationState, data: dict[str, Any]) -> None:
         st.restaurants[data["restaurant_id"]] = data["restaurant_name"]
     for item in data.get("items", []):
         _add(st, item, str(data.get("restaurant_name") or ""))
+    for past in [*data.get("orders", []), data.get("last")]:  # get_usual_orders, today's prices
+        if past and not past.get("blocked"):  # a blocked one is never written as something to pick
+            st.restaurants[past["restaurant_id"]] = past["restaurant_name"]
+            for item in past["items"]:
+                _add(st, item, past["restaurant_name"])
 
 
 def matched(data: dict[str, Any]) -> tuple[set[str], int]:
