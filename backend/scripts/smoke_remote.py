@@ -366,6 +366,7 @@ def main() -> int:
     if len(sys.argv) != 2:
         print(__doc__)
         return 2
+    sys.stdout.reconfigure(errors="replace")  # type: ignore[union-attr]  # a Windows console cannot print "₹"
     base = sys.argv[1].rstrip("/")
     with httpx2.Client(timeout=90.0) as http:  # generous: a free Render service can take ~50s to wake
         check_health(http, base)
