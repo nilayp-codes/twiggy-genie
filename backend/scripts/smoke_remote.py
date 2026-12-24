@@ -296,8 +296,9 @@ def check_usual(http: httpx2.Client, base: str, auth: dict[str, str]) -> None:
     report(card.get("kind") == "again" and message.startswith("Order again: "), "GET /api/orders/usual -> order again", message)
     events = chat_turn(http, base, auth, "mera usual")
     done = of(events, "done")
-    ok = bool(of(events, "preview")) and bool(done) and done[0].get("llm_calls") == 0
-    report(ok, "chat: 'mera usual' -> a preview with no model call", str(done or of(events, "error")))
+    # "gate": code answered this turn, no model was asked
+    ok = bool(of(events, "preview")) and bool(done) and done[0].get("ended_by") == "gate"
+    report(ok, "chat: 'mera usual' -> a preview, answered by code", str(done or of(events, "error")))
 
 
 # ---- the live order status stream ------------------------------------------------------------------
