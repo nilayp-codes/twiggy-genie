@@ -22,6 +22,7 @@ How Twiggy Genie is put together: components, request path, data model and trade
  │                 ownership)   simulator = f(timestamps, now)       │
  │                                                                  │
  │  /api/auth  /api/eval/token  /api/chat (SSE)  /api/cart, /orders  │
+ │  /api/orders/{id}/stream (SSE)                                   │
  └───────────────────────────────┬──────────────────────────────────┘
                                  ▼
                      Postgres (Neon): users, restaurants, dishes,
@@ -34,7 +35,7 @@ How Twiggy Genie is put together: components, request path, data model and trade
 3. Agent → MCP client → `/mcp` with the user's token → tool → service layer. Diet and allergen filters apply **in code**.
 4. User picks a dish → `add_to_cart` (guardrails again) → `preview_order` → confirmation id saved in the DB.
 5. User says "yes" → the agent's confirm gate checks the previous turn showed that preview → `place_order(id)` → server checks id, expiry, cart hash, guardrails → order.
-6. The order card reads `GET /api/orders/{id}` every 10 s until the order is delivered or cancelled. (Server push for status is not built.)
+6. The order card follows `GET /api/orders/{id}/stream` until the order is delivered or cancelled.
 
 ## Genie agent and the confirmation gate
 Genie is a hand-written loop (`backend/app/agent/`). One user message is one call: `run_turn(state, text)`. The whole conversation lives in one JSON-serialisable state object (history, the user's profile, the limits they stated, the open preview, an open cancel question), so any server instance can continue it.
@@ -74,8 +75,18 @@ done          {ended_by}   or   error {code, message}
 - **One card, not two.** With a `preview` event, the text is the model's words and the confirmation question; the items are only in the card.
 - **Long chats.** The model is sent the newest whole turns up to 80,000 characters.
 
+## Order status stream
+`GET /api/orders/{id}/stream` answers with Server-Sent Events: `status {order}` at once and on every change, a heartbeat comment every 15 s, and the end of the stream at DELIVERED or CANCELLED (D-37). Status is computed from timestamps (no background job), so the stream sleeps until the next change, and re-reads at least every 10 s to catch a cancellation. A database session is open only while the row is read. At most 5 streams per user and 200 per server; above that the answer is 429 and the web app reads the order every 10 s instead. Another user's order answers 404, like an unknown one.
+
+## Past orders: "my usual" and "Order again"
+`services/reorder.py` turns past orders (cancelled ones apart) into things that can be ordered again, with today's prices and, if one cannot be ordered now, the reason: another city, a closed restaurant, a dish gone, or the current diet or allergens. "Usual" is the most often ordered combination of restaurant, dishes and quantities; "last time" is the latest.
+
+In the chat, a message that asks for exactly that ("my usual", "same as last time", "wahi jo hamesha mangwata hoon", or the "Order again: ..." message the web app sends) is answered by code with no model call (D-38): it reads `get_usual_orders`, makes the cart hold exactly that order and previews it. Placing still needs its own "yes". Equally common orders are listed to choose from, and the chosen one is checked again before the cart is touched. Other food in the cart is replaced only after a "yes". A request with a change in it ("but less spicy") goes to the model, which can read the same tool.
+
+`GET /api/orders/usual` gives the empty chat its card ("Your usual" after two identical orders, else "Order again"), only for something that can be ordered now. `GET /api/orders` adds `reorder_message` to each order for the orders page.
+
 ## Web app
-`frontend/` (Next.js, static pages) calls the backend straight from the browser: landing page with a one-click demo account, signup, login, profile, and the chat with a live tool trace, the order preview, the cart and saved chats. On a phone the chats are a drawer and the cart is a bottom sheet.
+`frontend/` (Next.js, static pages) calls the backend straight from the browser: landing page with a one-click demo account, signup, login, profile, past orders, and the chat with a live tool trace, the order preview, the cart and saved chats. On a phone the chats are a drawer and the cart is a bottom sheet.
 
 - **Token.** The login JWT sits in `sessionStorage` and goes in the `Authorization` header only. Any script on the page could read it; replies and dish names are rendered as text, never as HTML, and no third-party script is loaded (D-32).
 - **Waiting.** The line under the steps says only what has happened: "Reading your request…" before any tool, "Choosing from 15 dishes…" after a search, "Preparing your order…" after a cart change. After 8 seconds it adds that free servers can be slow.
@@ -88,7 +99,8 @@ done          {ended_by}   or   error {code, message}
 - **Paced, not streamed.** The reply has already passed its grounding check and arrived whole when the app types it out (1 to 3 s whatever its length; a click or "Show all" finishes it). This is not the model's token stream. The server sends `preview` and `order` before the text; the app holds the card until the words are done. A tool step shows "running" for at least 200 ms, for the first three steps only, so this adds at most 0.6 s. Sending is blocked only while the turn runs on the server, and a new message completes the reply before it.
 - **What stays still.** Reloaded and reopened chats do not animate, `prefers-reduced-motion` shows everything at once, and a screen reader is given the whole reply once, not as it types. The view follows new text unless the reader has scrolled up.
 - **Dish options.** Lines in the exact format the server writes ("1. name, restaurant · ₹price · minutes") become rows; a tap sends "option N", an ordinary message, so preview and yes still apply. Only the newest list can be tapped. Anything else stays text.
-- **Order status.** Read, not pushed: every 10 s while the card is on screen, paused while the tab is hidden. The card's title and five-step tracker follow it.
+- **Order status.** Pushed over the stream while the card is on screen. A broken stream is reopened (after 1 s, then longer, up to 10 s); one that never says anything is replaced by a read every 10 s; a hidden tab closes it and coming back reads at once. The card's title and five-step tracker follow it, and each change adds one line to the chat, in the chat's language. That line is not saved, so a reload does not repeat it.
+- **Orders page.** `/orders` lists past orders, newest first; those still on their way follow their stream. "Order again" hands its message to the chat through `sessionStorage`, not the address, so a link cannot make the app send a message and a reload does not send it twice.
 - **Theme.** One file of colour, type and radius tokens; a test checks text contrast. Atkinson Hyperlegible has only a slashed zero, so a one-glyph font made from it ("Genie Zero", OFL, `frontend/scripts/make_zero_font.py`) supplies the digit 0.
 
 ## Evals

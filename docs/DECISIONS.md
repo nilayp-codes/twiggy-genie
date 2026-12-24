@@ -227,6 +227,7 @@ Alternatives: counting in the browser from a downloaded menu (a second copy of t
 
 ## D-37 · The order status stream · 2026-12-24
 Decision: `GET /api/orders/{id}/stream` sends a `status` event at once and on every change, a heartbeat every 15 s, and closes at DELIVERED or CANCELLED. Status is a pure function of time (D-5), so the stream sleeps until `next_status_at` and re-reads at least every 10 s, the longest a cancellation can go unnoticed. A database session lives only for one read. At most 5 streams per user and 200 in all, counted in process memory like the rate limits (they end with the process). uvicorn runs with `--timeout-graceful-shutdown 5` so open streams do not block a deploy.
+This replaces the order card's 10 s polling; the card still reads every 10 s if a stream cannot be opened.
 Alternatives: polling from the browser (a request every few seconds per open card); a background loop that pushes changes (rule 4: no loop); Postgres LISTEN/NOTIFY (another moving part for one writer); WebSockets (two-way, not needed).
 
 ## D-38 · "My usual", "same as last time" and "Order again" are answered by code · 2026-12-24
