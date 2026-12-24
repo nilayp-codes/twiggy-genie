@@ -271,7 +271,8 @@ def superlatives(text: str, restaurants: dict[str, str] | None = None) -> list[s
     "claim",
     ["Plain Dosa (D0001) is the best rated.", "I picked D0001 for its top rating.", "D0001 is the fastest.",
      "D0001 is the mildest option.", "D0001 sabse jaldi aayega.", "D0001 ki sabse acchi rating hai.",
-     "D0001 sabse kam teekha hai.", "D0001 सबसे जल्दी आएगा।"],
+     "D0001 sabse kam teekha hai.", "D0001 सबसे जल्दी आएगा।", "D0001 sabse badhiya rating wala hai.",
+     "D0001 ki sabse behtarin rating hai."],
 )  # fmt: skip
 def test_a_beaten_superlative_is_false(claim: str) -> None:
     assert superlatives(claim) == [claim]

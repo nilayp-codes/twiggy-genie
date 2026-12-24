@@ -156,7 +156,7 @@ def false_price_claims(text: str, dishes: Mapping[str, SeenDish], reference_ids:
 # (the words, the fact they are about, +1 when more is better)
 _SUPERLATIVES = (
     (re.compile(
-        r"\b(?:best|highest|top)[- ]?(?:rated|rating)\b|\bsabse (?:ac+h+[iey]|zyada|jyada|best|high|top) rat(?:ing|ed)\b|"
+        r"\b(?:best|highest|top)[- ]?(?:rated|rating)\b|\bsabse (?:ac+h+[iey]|zyada|jyada|best|high|top|bad+h?iya|behtar(?:een|in)) rat(?:ing|ed)\b|"
         r"सबसे (?:अच्छी|ज़्यादा|ज्यादा) रेटिंग", re.I), "rating", 1),
     (re.compile(r"\b(?:fastest|quickest)\b|\bsabse (?:jaldi|tez|fast)\b|सबसे (?:जल्दी|तेज़|तेज)", re.I), "eta_min", -1),
     (re.compile(r"\b(?:mildest|least spicy)\b|\bsabse (?:kam (?:teekh\w*|spicy|mirch)|mild)\b|सबसे कम तीख", re.I), "spice_level", -1),
