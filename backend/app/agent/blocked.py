@@ -33,14 +33,17 @@ _ALLERGEN_WORDS = {
 _ANY_NUT = r"nuts?"  # "nuts" alone means both kinds (DATASET_NOTES)
 
 # A word this close before the food says it is NOT wanted ("no peanuts", "bina anda").
+# "don't add peanuts": here the verb belongs to the "no". In "no problem, add peanuts" it does not.
 _BEFORE = re.compile(
-    r"(?:\b(?:no|not|without|avoid|except|skip|remove|hold|minus|exclude|never|don'?t|bina)\b|\ballergic to\b|\bfree (?:of|from)\b|"
-    r"बिना|बगैर)(?:\W+(?!(?:add|want|order|get|give)\b)[\w'-]+){0,2}\W*$",
+    r"(?:(?:\b(?:don['’]?t|do not|never|mat) (?:add|give|put|include|send|order|get|daal\w*|dal\w*)\b"
+    r"(?:\W+(?!(?:add|want|order|get|give|but)\b)[\w'-]+){0,3})|"
+    r"(?:\b(?:no|not|without|avoid|except|skip|remove|hold|minus|exclude|never|don['’]?t|bina)\b|\ballergic to\b|"
+    r"\bfree (?:of|from)\b|बिना|बगैर)(?:\W+(?!(?:add|want|order|get|give)\b)[\w'-]+){0,2})\W*$",
     re.I,
 )
 # ... or right after it ("peanut-free", "anda nahi", "egg ke bina").
 _AFTER = re.compile(
-    r"^\W{0,2}(?:free\b|(?:ke |ka )?(?:bina|bagair)\b|nahi\b|nahin\b|mat\b|hata|nikal|के बिना|नहीं|मत\b|हटा)", re.I
+    r"^\W{0,2}(?:free\b|(?:ke |ka )?(?:bina|bagair)\b|nahi\b|nahin\b|mat\b|na (?:ho|daal\w*|dal\w*)\b|hata|nikal|के बिना|नहीं|मत\b|हटा)", re.I
 )
 _ALLERGY_TALK = re.compile(r"^\W{0,2}(?:se )?(?:allerg|एलर्जी)", re.I)  # "peanut allergy": information, unless waived
 _WAIVES = re.compile(

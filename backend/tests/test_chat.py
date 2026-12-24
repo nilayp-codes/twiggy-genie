@@ -197,6 +197,33 @@ class SlowPlace(McpToolClient):
         return await super().call_tool(name, arguments)
 
 
+# ---- what the web screen needs beyond the text ------------------------------------------------
+
+
+def test_the_second_question_is_an_event_and_is_saved_for_a_reload(server: Server) -> None:
+    token = new_token(server)
+    server.llm(call(("add_to_cart", {"dish_id": DOSA, "qty": 7})), call(("preview_order", {})), say("Seven dosas."))
+    cid = conversation_of(chat(server, token, "seven mysore masala dosas please"))
+
+    asked = chat(server, token, "yes", cid)
+    assert of(asked, "confirm") == [{"total": 2401}] and not of(asked, "preview")
+    assert "Rs 2,401" in reply_text(asked) and orders_of(token) == []
+    last = saved(server, token, cid)["messages"][-1]
+    assert last["confirm_total"] == 2401 and last["preview"] is None
+
+    placed = chat(server, token, "yes", cid)
+    assert not of(placed, "confirm") and len(orders_of(token)) == 1
+    assert saved(server, token, cid)["messages"][-1]["confirm_total"] is None
+
+
+def test_a_limit_stated_in_the_chat_reaches_the_screen(server: Server) -> None:
+    token = new_token(server)
+    server.llm(call(("search_restaurants", {"query": "dosa", "max_price": 900})), say("Here is what I found."))
+    events = chat(server, token, "dosa under 900")
+    assert of(events, "done")[0]["price_limit"] == 900
+    assert saved(server, token, conversation_of(events))["price_limit"] == 900
+
+
 # ---- the normal flow --------------------------------------------------------------------------
 
 

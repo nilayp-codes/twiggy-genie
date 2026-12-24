@@ -212,3 +212,37 @@ def test_usual_orders_ignores_cancelled_orders_and_other_users(shop: Session) ->
 
 def test_usual_orders_is_empty_without_history(shop: Session) -> None:
     assert past_orders(shop, new_user(shop)) == []
+
+
+# ------------------------------------------------------------ minutes left
+
+
+@pytest.mark.parametrize(
+    ("speed", "after_min", "left"),
+    [
+        (1.0, 0, 35),
+        (1.0, 34.5, 1),
+        (10.0, 0, 7),  # 3 real minutes of cancel window, then 32 simulated in 3.2
+        (10.0, 3, 4),
+        (10.0, 6.1, 1),
+    ],
+)
+def test_minutes_left_counts_real_minutes_at_the_simulators_speed(
+    shop: Session, monkeypatch: pytest.MonkeyPatch, speed: float, after_min: float, left: int
+) -> None:
+    user = new_user(shop)
+    placed = place(shop, user)
+    row = stored(shop, placed.order_id)
+    row.prep_min, row.travel_min = 20, 15
+    shop.commit()
+    monkeypatch.setattr(get_settings(), "sim_speed", speed)
+    view = track_order(shop, user, placed.order_id, now=T0 + timedelta(minutes=after_min))
+    assert (view.minutes_left, view.sim_speed) == (left, speed)
+
+
+def test_no_minutes_left_once_an_order_is_over(shop: Session) -> None:
+    user = new_user(shop)
+    delivered = place(shop, user)
+    assert track_order(shop, user, delivered.order_id, now=T0 + timedelta(days=1)).minutes_left is None
+    cancelled = place(shop, user, at=T0)
+    assert cancel_order(shop, user, cancelled.order_id, now=T0).minutes_left is None

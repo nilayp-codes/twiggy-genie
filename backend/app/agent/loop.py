@@ -286,10 +286,7 @@ class Genie:
         if name == "preview_order":
             return await self._on_preview(st, ctx, res)
         if name in CART_RESULTS:
-            notes = gate.limit_warnings(st.limits, int(res.data.get("subtotal", 0)), res.data.get("eta_min"))
-            if notes:
-                data = {**res.data, "warnings": gate.one_budget(res.data.get("warnings", []), st.limits)}
-                return json.dumps({**data, "limit_check": notes}, ensure_ascii=False)
+            return _checked_cart(st.limits, res)
         return res.text
 
     def _after_search(self, st: ConversationState, ctx: _Turn, name: str, args: dict[str, Any], data: dict[str, Any]) -> str:
@@ -578,6 +575,17 @@ class Genie:
             completion_tokens=sum(c.completion_tokens for c in calls), cost_usd=sum(c.cost_usd for c in calls),
             latency_ms=sum(c.latency_ms for c in calls),
         )  # fmt: skip
+
+
+def _checked_cart(limits: Limits, res: ToolResult) -> str:
+    """The model's copy of a cart: checked against what the user asked for, with one budget at a time."""
+    warnings = res.data.get("warnings", [])
+    kept = gate.one_budget(warnings, limits)
+    notes = gate.limit_warnings(limits, int(res.data.get("subtotal", 0)), res.data.get("eta_min"))
+    if not notes and kept == warnings:
+        return res.text
+    data = {**res.data, "warnings": kept, **({"limit_check": notes} if notes else {})}
+    return json.dumps(data, ensure_ascii=False)
 
 
 def _remember(st: ConversationState, data: dict[str, Any]) -> None:

@@ -49,6 +49,8 @@ def test_asking_for_the_allergen_is_noticed_whatever_is_said_about_it(text: str)
     [
         "no peanuts please", "without peanuts", "peanut-free options", "I am allergic to peanuts, show me snacks",
         "does it contain peanuts?", "kya isme peanut hai?", "moongphali ke bina", "veg biryani, not chicken",
+        "don't add peanuts", "please don’t give me anything with peanuts", "do not add any chicken", "peanut mat daalna",
+        "mat daalo peanut", "peanut na ho",
         "chicken nahi, paneer do", "something without egg", "eggless cake", "order a chickpea salad",
     ],
 )  # fmt: skip
@@ -206,6 +208,20 @@ async def test_a_stated_limit_replaces_the_profile_budget_warning() -> None:
     with_budget_warning(rig)
     result = await rig.say("order two pav bhaji under 300")
     assert "over your Rs 300 budget" in result.text and "₹500" not in result.text
+
+
+async def test_the_models_copy_of_a_cart_has_one_budget_too() -> None:
+    """Under the stated limit there is no note, and the profile's warning must still not reach the model."""
+    rig = Rig(*order_steps(qty=2, max_price=3000), price=300)
+    original = rig.shop._add_to_cart
+
+    def warned(args: dict[str, object]) -> ToolResult:
+        result = original(args)
+        return ToolResult.success({**result.data, "warnings": ["Total ₹600 is above your budget of ₹500."]})
+
+    rig.shop._add_to_cart = warned  # type: ignore[method-assign]
+    await rig.say("order two pav bhaji under 3000")
+    assert "above your budget" not in seen_by_model(rig)
 
 
 async def test_without_a_stated_limit_the_profile_budget_warns() -> None:
