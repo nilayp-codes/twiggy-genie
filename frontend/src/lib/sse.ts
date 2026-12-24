@@ -41,14 +41,19 @@ export function createSseParser(onEvent: (event: SseEvent) => void): (text: stri
   };
 }
 
-/** Reads the whole stream. Rejects if the connection breaks. */
-export async function readSse(body: ReadableStream<Uint8Array>, onEvent: (event: SseEvent) => void): Promise<void> {
+/** Reads the whole stream. Rejects if the connection breaks. `onData` hears every piece, comments too. */
+export async function readSse(
+  body: ReadableStream<Uint8Array>,
+  onEvent: (event: SseEvent) => void,
+  onData?: () => void,
+): Promise<void> {
   const reader = body.getReader();
   const decoder = new TextDecoder(); // `stream: true` keeps a character that was cut in two
   const feed = createSseParser(onEvent);
   for (;;) {
     const { done, value } = await reader.read();
     if (done) return;
+    onData?.();
     feed(decoder.decode(value, { stream: true }));
   }
 }

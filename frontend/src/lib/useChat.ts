@@ -7,7 +7,7 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { api, send } from "./api";
 import { emptyChat, reducer } from "./chatState";
 import { recover, runTurn, type TurnDeps } from "./turn";
-import type { Cart, Conversation, ConversationSummary, Profile } from "./types";
+import type { Cart, Conversation, ConversationSummary, Order, Profile } from "./types";
 
 function setAddressBar(conversationId: string | null): void {
   window.history.replaceState(null, "", conversationId ? `/chat?c=${encodeURIComponent(conversationId)}` : "/chat");
@@ -109,5 +109,8 @@ export function useChat(ready: boolean) {
     reloadList();
   }, [state, opening, deps, reloadList]);
 
-  return { state, cart, profile, conversations, failed, draft, setDraft, opening, open, submit };
+  /** An order card read a status from the server: the reducer adds a line if it changed. */
+  const noteOrder = useCallback((order: Order) => dispatch({ type: "orderStatus", order }), []);
+
+  return { state, cart, profile, conversations, failed, draft, setDraft, opening, open, submit, noteOrder };
 }

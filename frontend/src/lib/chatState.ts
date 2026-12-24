@@ -1,6 +1,7 @@
 // Everything the chat screen shows about one conversation, as a pure reducer (no React, no fetch),
 // so it can be unit tested.
 
+import { orderLine, toLang, type Lang } from "./orderLines";
 import type { SseEvent } from "./sse";
 import type { Cart, CartItem, Conversation, Message, Order, PreviewCardData } from "./types";
 
@@ -29,7 +30,10 @@ export type AssistantItem = {
   problem: string | null;
 };
 
-export type Item = UserItem | AssistantItem;
+/** An order moved on while the chat was open: one line, written by code (orderLines.ts). */
+export type UpdateItem = { kind: "update"; key: string; text: string; restaurant: string; fresh: boolean };
+
+export type Item = UserItem | AssistantItem | UpdateItem;
 
 export type Phase = "idle" | "sending" | "streaming" | "recovering";
 
@@ -39,9 +43,13 @@ export type ChatState = {
   phase: Phase;
   notice: string | null;
   turns: number; // messages sent from this page, used to make unique keys
+  lang: Lang; // of the chat's latest message, as the server read it
+  seen: Record<string, string>; // order id -> the status the chat has shown, so each change is said once
 };
 
-export const emptyChat: ChatState = { conversationId: null, items: [], phase: "idle", notice: null, turns: 0 };
+export const emptyChat: ChatState = {
+  conversationId: null, items: [], phase: "idle", notice: null, turns: 0, lang: "en", seen: {},
+};
 
 export type Action =
   | { type: "reset" }
@@ -51,6 +59,7 @@ export type Action =
   | { type: "event"; event: string; data: Record<string, unknown> }
   | { type: "recovering" }
   | { type: "gaveUp"; notice: string }
+  | { type: "orderStatus"; order: Order } // a card read this from the server
   | { type: "notice"; notice: string | null };
 
 const ORDER_TOOLS = new Set(["place_order", "cancel_order"]);
@@ -73,11 +82,27 @@ export function fromMessage(message: Message): Item {
   return assistant(key, { text: message.text, steps, preview: message.preview, orderIds });
 }
 
-/** Changes the reply that is being written (always the last item). */
+/** The reply that is being written. An order line may have been added after it. */
+const liveReply = (items: Item[]) => items.findLastIndex((i) => i.kind === "assistant" && i.live);
+
 function editReply(state: ChatState, change: (reply: AssistantItem) => Partial<AssistantItem>): ChatState {
-  const last = state.items.at(-1);
-  if (!last || last.kind !== "assistant" || !last.live) return state;
-  return { ...state, items: [...state.items.slice(0, -1), { ...last, ...change(last) }] };
+  const at = liveReply(state.items);
+  const reply = state.items[at];
+  if (reply?.kind !== "assistant") return state;
+  return { ...state, items: state.items.map((item, i) => (i === at ? { ...reply, ...change(reply) } : item)) };
+}
+
+/** The first time an order is seen there is nothing to report: only a change from what was shown. */
+function onOrderStatus(state: ChatState, order: Order): ChatState {
+  const before = state.seen[order.order_id];
+  if (before === order.status) return state;
+  const seen = { ...state.seen, [order.order_id]: order.status };
+  const text = before === undefined ? null : orderLine(order.status, state.lang);
+  if (!text) return { ...state, seen };
+  const line: UpdateItem = {
+    kind: "update", key: `o${order.order_id}-${order.status}`, text, restaurant: order.restaurant_name, fresh: true,
+  };
+  return { ...state, seen, items: [...state.items, line] };
 }
 
 function finishStep(steps: Step[], data: Record<string, unknown>): Step[] {
@@ -98,14 +123,18 @@ function onEvent(state: ChatState, event: string, data: Record<string, unknown>)
       }));
     case "tool_end":
       return editReply(state, (r) => ({ steps: finishStep(r.steps, data) }));
-    case "order":
-      return editReply(state, (r) => ({ orders: [...r.orders, data.order as Order] }));
+    case "order": {
+      const order = data.order as Order;
+      // The reply itself says what happened, so this status gets no line of its own.
+      const seen = { ...state.seen, [order.order_id]: order.status };
+      return { ...editReply(state, (r) => ({ orders: [...r.orders, order] })), seen };
+    }
     case "preview":
       return editReply(state, () => ({ preview: data as unknown as PreviewCardData }));
     case "token":
       return editReply(state, (r) => ({ text: r.text + String(data.text) }));
     case "done":
-      return { ...editReply(state, () => ({ live: false })), phase: "idle" };
+      return { ...editReply(state, () => ({ live: false })), phase: "idle", lang: toLang(data.lang) };
     case "error": {
       // NOT_SAVED: the reply is on screen but not stored. GENIE_BUSY: there may be no reply at all.
       const message = String(data.message);
@@ -121,7 +150,9 @@ function onEvent(state: ChatState, event: string, data: Record<string, unknown>)
 
 /** The server never took the message: take both bubbles back off the screen. */
 function reject(state: ChatState, notice: string): ChatState {
-  return { ...state, items: state.items.slice(0, -2), phase: "idle", notice };
+  const reply = liveReply(state.items);
+  const sent = state.items.findLastIndex((item, i) => i < reply && item.kind === "user");
+  return { ...state, items: state.items.filter((_, i) => i !== reply && i !== sent), phase: "idle", notice };
 }
 
 export function reducer(state: ChatState, action: Action): ChatState {
@@ -132,7 +163,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
       const items = action.conversation.messages.map(fromMessage);
       const unanswered = !action.conversation.busy && items.at(-1)?.kind === "user";
       return {
-        ...state, items, conversationId: action.conversation.id,
+        ...state, items, conversationId: action.conversation.id, lang: toLang(action.conversation.lang), seen: {},
         phase: action.conversation.busy ? "recovering" : "idle", notice: unanswered ? NO_REPLY_TEXT : null,
       };
     }
@@ -153,6 +184,8 @@ export function reducer(state: ChatState, action: Action): ChatState {
       return { ...state, phase: "recovering" };
     case "gaveUp":
       return { ...editReply(state, () => ({ live: false })), phase: "idle", notice: action.notice };
+    case "orderStatus":
+      return onOrderStatus(state, action.order);
     case "notice":
       return { ...state, notice: action.notice };
   }
@@ -176,7 +209,7 @@ const lines = (items: CartItem[]) => items.map((i) => `${i.dish_id}:${i.qty}`).s
  * cart must still hold what it lists. A profile change can empty the cart behind a saved preview.
  */
 export function isOpenPreview(state: ChatState, key: string, cart: Cart | null): boolean {
-  const last = state.items.at(-1);
+  const last = state.items.findLast((item) => item.kind !== "update"); // an order line closes nothing
   if (state.phase !== "idle" || last?.kind !== "assistant" || last.key !== key || !last.preview) return false;
   return cart === null || lines(cart.items) === lines(last.preview.preview.items);
 }

@@ -68,7 +68,7 @@ export type ConversationSummary = {
   busy: boolean;
 };
 
-export type Conversation = ConversationSummary & { messages: Message[] };
+export type Conversation = ConversationSummary & { messages: Message[]; lang?: string };
 
 export type Profile = {
   email: string;

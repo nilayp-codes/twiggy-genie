@@ -1,7 +1,7 @@
 "use client";
 
-// A placed or cancelled order: its title and tracker follow the status, which is read again while it
-// can still change.
+// A placed or cancelled order: its title and tracker follow the status, which the server pushes while
+// it can still change.
 
 import { useEffect, useState } from "react";
 
@@ -9,6 +9,7 @@ import { ItemList, Totals } from "@/components/chat/Cards";
 import { CheckIcon, PlacedTick } from "@/components/icons";
 import { api } from "@/lib/api";
 import { followOrder } from "@/lib/followOrder";
+import { streamOrder } from "@/lib/orderStream";
 import { shortOrderId } from "@/lib/reply";
 import type { Order } from "@/lib/types";
 
@@ -61,16 +62,31 @@ function OrderId({ id }: { id: string }) {
   );
 }
 
-type Props = { id: string; initial?: Order; fresh: boolean; fallback: React.ReactNode };
+type Props = {
+  id: string;
+  initial?: Order;
+  fresh: boolean;
+  fallback: React.ReactNode;
+  onStatus: (order: Order) => void; // must not change between renders: it is part of the following
+};
 
 /** `initial` comes with a live reply; after a reload the order is read by its id. */
-export function OrderCard({ id, initial, fresh, fallback }: Props) {
+export function OrderCard({ id, initial, fresh, fallback, onStatus }: Props) {
   const [read, setRead] = useState<Order | null>(null);
   const order = read ?? initial;
 
   useEffect(
-    () => followOrder(initial, { read: () => api<Order>(`/api/orders/${id}`), show: setRead, page: document }),
-    [id, initial],
+    () =>
+      followOrder(initial, {
+        read: () => api<Order>(`/api/orders/${id}`),
+        stream: (onOrder, signal) => streamOrder(id, onOrder, signal),
+        show: (next) => {
+          setRead(next);
+          onStatus(next);
+        },
+        page: document,
+      }),
+    [id, initial, onStatus],
   );
 
   if (!order) return fallback;
@@ -86,8 +102,8 @@ export function OrderCard({ id, initial, fresh, fallback }: Props) {
         )}
         <div className="min-w-0">
           <h2 className="text-xl font-bold">{TITLES[order.status] ?? "Order"}</h2>
-          {/* role=status: a screen reader hears the order move on */}
-          <p role="status" className="text-sm break-words">
+          {/* not a live region: the chat's order line announces the change, once */}
+          <p className="text-sm break-words">
             {order.restaurant_name} · {order.status.replace(/_/g, " ").toLowerCase()}
           </p>
         </div>

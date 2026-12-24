@@ -64,7 +64,8 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
           {!opening && state.items.length === 0 && (
             <EmptyChat profile={chat.profile} onPick={(text) => { box.current?.focus(); submit(text); }} />
           )}
-          <MessageList state={state} cart={chat.cart} onYes={() => submit("yes")} onPick={submit} onChange={() => input.current?.focus()} />
+          <MessageList state={state} cart={chat.cart} onYes={() => submit("yes")} onPick={submit} onChange={() => input.current?.focus()}
+            onOrderStatus={chat.noteOrder} />
         </div>
       </div>
       <div className="px-3 pt-1 pb-2 sm:px-6">

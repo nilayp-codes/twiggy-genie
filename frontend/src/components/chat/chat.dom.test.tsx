@@ -10,7 +10,11 @@ import { conversation, message, PREVIEW } from "@/lib/testData";
 
 import { MessageList } from "./MessageList";
 
-vi.mock("@/lib/api", () => ({ api: () => new Promise(() => undefined) }));
+// No server in these tests: a read and a stream both just stay open.
+vi.mock("@/lib/api", async (real) => {
+  const never = () => new Promise(() => undefined);
+  return { ...(await real<typeof import("@/lib/api")>()), api: never, send: never };
+});
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -25,7 +29,10 @@ function Harness({ start }: { start: ChatState }) {
   useEffect(() => {
     dispatch = send;
   }, [send]);
-  return <MessageList state={state} cart={null} onYes={() => undefined} onChange={() => undefined} onPick={picked} />;
+  return (
+    <MessageList state={state} cart={null} onYes={() => undefined} onChange={() => undefined} onPick={picked}
+      onOrderStatus={() => undefined} />
+  );
 }
 
 beforeEach(() => {
@@ -207,5 +214,23 @@ describe("dish options", () => {
     run(send("c"), event("token", { text: "It takes 40 min." }), event("done"));
     wait(3000);
     expect(row("New Biryani").getAttribute("aria-disabled")).toBe("false");
+  });
+});
+
+describe("order lines", () => {
+  const order = (status: string) => ({
+    order_id: "o1", status, restaurant_name: "Dosa Corner", items: [], total: 343, eta_min: 31, delivery_address: "Home",
+  });
+  const announced = () => [...box.querySelectorAll('[role="status"].sr-only')].map((el) => el.textContent);
+
+  it("adds one visible line per change and puts it in its own live region", () => {
+    render();
+    run({ type: "orderStatus", order: order("PREPARING") }); // first sight: nothing to report
+    expect(box.textContent).not.toContain("being prepared");
+    run({ type: "orderStatus", order: order("OUT_FOR_DELIVERY") }, { type: "orderStatus", order: order("OUT_FOR_DELIVERY") });
+    expect(box.textContent!.match(/Your order is on the way · Dosa Corner/g)).toHaveLength(1);
+    expect(announced()).toContain("Your order is on the way. Dosa Corner");
+    run({ type: "orderStatus", order: order("DELIVERED") });
+    expect(announced()).toContain("Your order has arrived. Dosa Corner");
   });
 });

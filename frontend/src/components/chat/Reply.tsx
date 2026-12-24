@@ -13,10 +13,16 @@ import { LeafMark } from "@/components/icons";
 import type { AssistantItem, Step } from "@/lib/chatState";
 import { useReducedMotion, useSlow } from "@/lib/hooks";
 import { onScreen, parseReply, replyLength, reveal } from "@/lib/reply";
+import type { Order } from "@/lib/types";
 import { usePacedReply } from "@/lib/usePacedReply";
 import { statusLine } from "@/lib/words";
 
-export type ReplyActions = { onYes: () => void; onChange: () => void; onPick: (text: string) => void };
+export type ReplyActions = {
+  onYes: () => void;
+  onChange: () => void;
+  onPick: (text: string) => void;
+  onOrderStatus: (order: Order) => void;
+};
 
 type Props = ReplyActions & {
   item: AssistantItem;
@@ -39,7 +45,7 @@ function Waiting({ steps, waking }: { steps: Step[]; waking: boolean }) {
   );
 }
 
-export function Reply({ item, open, pickable, waking, onYes, onChange, onPick }: Props) {
+export function Reply({ item, open, pickable, waking, onYes, onChange, onPick, onOrderStatus }: Props) {
   const reduced = useReducedMotion();
   const live = new Map(item.orders.map((o) => [o.order_id, o]));
   const orderIds = [...new Set([...live.keys(), ...item.orderIds])];
@@ -62,7 +68,8 @@ export function Reply({ item, open, pickable, waking, onYes, onChange, onPick }:
       <div className="min-w-0 flex-1 space-y-2">
         <Trace steps={steps} working={!done} born={item.fresh} />
         {hasOrder && done && orderIds.map((id) => (
-          <OrderCard key={id} id={id} initial={live.get(id)} fresh={item.fresh} fallback={<Prose blocks={blocks} />} />
+          <OrderCard key={id} id={id} initial={live.get(id)} fresh={item.fresh} onStatus={onOrderStatus}
+            fallback={<Prose blocks={blocks} />} />
         ))}
         {!hasOrder && item.text && shown.length > 0 && (
           // hidden from screen readers while it types: they get the whole reply once (MessageList)

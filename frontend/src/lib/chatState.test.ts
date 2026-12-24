@@ -136,3 +136,42 @@ describe("what may animate", () => {
     expect(fresh(state)).toEqual([false, false]);
   });
 });
+
+describe("order lines", () => {
+  const order = (status: string, id = "o1") => ({
+    order_id: id, status, restaurant_name: "Dosa Corner", items: [], total: 343, eta_min: 31, delivery_address: "Home",
+  });
+  const status = (value: string, id?: string): Action => ({ type: "orderStatus", order: order(value, id) });
+  const lines = (state: ChatState) => state.items.flatMap((i) => (i.kind === "update" ? [i.text] : []));
+  const placed = run(streaming, event("order", { order: order("PLACED") }), event("done", { lang: "en" }));
+
+  it("says each change once, in the language of the chat", () => {
+    const state = run(placed, status("PLACED"), status("ACCEPTED"), status("ACCEPTED"), status("PREPARING"));
+    expect(lines(state)).toEqual(["Your order was accepted", "Your food is being prepared"]);
+    const hinglish = run(streaming, event("order", { order: order("PLACED") }), event("done", { lang: "hinglish" }), status("OUT_FOR_DELIVERY"));
+    expect(lines(hinglish)).toEqual(["Aapka order raaste mein hai"]);
+  });
+
+  it("says nothing for the status an order already had when the chat was opened", () => {
+    const loaded = run(emptyChat, { type: "loaded", conversation: { ...conversation([message(1, "user", "a dosa")]), lang: "hi" } });
+    const state = run(loaded, status("PREPARING"));
+    expect(lines(state)).toEqual([]);
+    expect(lines(run(state, status("DELIVERED")))).toEqual(["आपका ऑर्डर पहुँच गया"]);
+  });
+
+  it("says nothing more about a cancellation the reply already reported", () => {
+    const state = run(placed, { type: "send", text: "yes" }, event("order", { order: order("CANCELLED") }), event("done"), status("CANCELLED"));
+    expect(lines(state)).toEqual([]);
+  });
+
+  it("does not disturb the reply being written, an open preview, or a refused message", () => {
+    const writing = run(placed, { type: "send", text: "more" }, status("ACCEPTED"), event("token", { text: "Sure." }), event("preview", PREVIEW), event("done"));
+    const answer = writing.items.findLast((i) => i.kind === "assistant") as AssistantItem;
+    expect(answer).toMatchObject({ text: "Sure.", live: false });
+    const later = run(writing, status("PREPARING"));
+    expect(later.items.at(-1)!.kind).toBe("update");
+    expect(isOpenPreview(later, answer.key, null)).toBe(true);
+    const refused = run(placed, { type: "send", text: "more" }, status("ACCEPTED"), { type: "rejected", notice: "Too fast." });
+    expect(refused.items.map((i) => i.kind)).toEqual(["user", "assistant", "update"]);
+  });
+});
