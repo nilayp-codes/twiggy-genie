@@ -37,6 +37,11 @@ class Reply:
     text: str
     tools: list[ToolTrace]
     preview: dict[str, Any] | None = None
+    confirm_total: int | None = None  # the second question above Rs 2,000 was asked
+
+    def card(self) -> dict[str, Any] | None:
+        """What the `preview` column holds: the preview card, or the amount the buttons confirm."""
+        return {"confirm_total": self.confirm_total} if self.confirm_total is not None else self.preview
 
 
 def _not_found() -> DomainError:
@@ -119,7 +124,7 @@ def finish_turn(db: Session, turn: TurnStart, state: ConversationState | None, r
     db.add(
         Message(
             conversation_id=turn.conversation_id, role="assistant", text=reply.text,
-            tools=[t.model_dump(mode="json") for t in reply.tools], preview=reply.preview,
+            tools=[t.model_dump(mode="json") for t in reply.tools], preview=reply.card(),
         )  # fmt: skip
     )
     db.commit()
@@ -154,12 +159,15 @@ def get_conversation(db: Session, user_id: str, conversation_id: str) -> Convers
     """The displayable messages only. The agent state is never returned."""
     conv = _owned(db, user_id, conversation_id)
     rows = db.scalars(select(Message).where(Message.conversation_id == conv.id).order_by(Message.id))
-    messages = [
-        MessageView(
-            id=m.id, role=m.role, text=m.text, preview=m.preview, created_at=as_utc(m.created_at),
-            tools=[ToolTrace.model_validate(t) for t in m.tools],
-        )  # fmt: skip
-        for m in rows
-    ]
-    lang = (conv.state or {}).get("lang", "en")  # the only part of the agent state that goes out
-    return ConversationDetail(**_summary(conv, utcnow()).model_dump(), messages=messages, lang=lang)
+    messages = [_message_view(m) for m in rows]
+    lang = (conv.state or {}).get("lang", "en")  # with the price limit, the only agent state that goes out
+    price_limit = ((conv.state or {}).get("limits") or {}).get("max_price")
+    return ConversationDetail(**_summary(conv, utcnow()).model_dump(), messages=messages, lang=lang, price_limit=price_limit)
+
+
+def _message_view(m: Message) -> MessageView:
+    confirm = (m.preview or {}).get("confirm_total")
+    return MessageView(
+        id=m.id, role=m.role, text=m.text, preview=None if confirm else m.preview, confirm_total=confirm,
+        created_at=as_utc(m.created_at), tools=[ToolTrace.model_validate(t) for t in m.tools],
+    )  # fmt: skip

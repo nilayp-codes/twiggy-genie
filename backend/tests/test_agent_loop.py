@@ -96,7 +96,7 @@ async def test_the_model_is_never_offered_place_or_cancel_and_never_sees_the_con
 
 async def test_prompt_carries_the_profile_and_its_version_exists() -> None:
     rig = Rig(say("What would you like to eat?"))
-    await rig.say("something nice")
+    await rig.say("something spicy")
     system = rig.llm.calls[0]["messages"][0]
     assert system["role"] == "system" and "Diet: veg" in system["content"] and "peanut" in system["content"]
     assert PROMPT_VERSION.startswith("genie-")
@@ -202,10 +202,10 @@ async def test_asking_to_add_something_drops_the_old_preview() -> None:
 async def test_high_value_needs_two_clear_yeses_and_the_second_carries_the_flag() -> None:
     rig = Rig(*order_steps(qty=2), price=1300)
     first = await rig.say("order two of the big platter")
-    assert "Total: Rs 2600" in first.text and "ask you once more" in first.text and rig.state.pending_preview is not None
+    assert "Total: Rs 2,600" in first.text and "ask you once more" in first.text and rig.state.pending_preview is not None
 
     ask = await rig.say("yes")
-    assert "Rs 2600" in ask.text and "above Rs 2,000" in ask.text and ask.ended_by == "gate"
+    assert "Rs 2,600" in ask.text and "above Rs 2,000" in ask.text and ask.ended_by == "gate"
     assert rig.shop.args_of("place_order") == [] and rig.state.high_value_asked
 
     done = await rig.say("yes")

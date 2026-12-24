@@ -178,3 +178,49 @@ def picked_number(text: str) -> int | None:
         return None
     word = re.sub(r"^([1-9])(?:st|nd|rd|th)?$", r"\1", rest[0])
     return int(word) if word.isdigit() and len(word) == 1 else _NUMBERS.get(word)
+
+
+# ---- a wish with nothing to search on -----------------------------------------------------------
+
+# Words that say "food, please" and nothing about which food. A message made ONLY of these is vague;
+# one word outside the list (a dish, a taste, a price, a time) sends it to the model to search.
+_VAGUE_WORDS = frozenset(
+    """a an the i i'm im me my you please pls plz can could would will just some any to for of want wanna
+    need get give order bring send have eat eating food something anything whatever surprise nice good tasty
+    yummy delicious great hungry really very so feel like feed now today bro yaar hi hey hello genie decide
+    choose pick your choice is are am do it that what's lets let's
+    bhai kuch kucch bhi accha acha achha sa si se khila khilao khilado do dedo dena de kar karo kardo
+    mujhe mujhko hume humein khana khaana khane khaane ko hai h lagi lag rahi raha bhook bhookh mangao
+    mangwao manga mangwa mast badhiya badiya koi ek na ji aap tum apni apne marzi pasand jo chahe chaho ho
+    chalega abhi aaj bas
+    कुछ भी अच्छा सा खिला खिलाओ दो दे दीजिए खाना खाने को है लगी लग रही भूख मुझे हमें कोई एक आप तुम अपनी
+    मर्ज़ी मर्जी पसंद से जो चाहे चलेगा भाई यार बढ़िया मस्त मंगा मंगाओ ऑर्डर कर करो""".split()
+)
+# At least one of these: "hi", "please" or "do it" alone is not a wish for food.
+_VAGUE_WISH = frozenset(
+    """something anything whatever surprise hungry food feed decide kuch kucch bhook bhookh khila khilao
+    khilado khana khaana कुछ भूख खिला खिलाओ खाना""".split()
+)
+_WORD = re.compile(r"[a-z']+|[\u0900-\u0963]+|\d+")
+
+
+def is_vague(text: str) -> bool:
+    """"something nice", "kuch bhi", "bhai kuch accha sa khila do", "surprise me"."""
+    words = _WORD.findall(text.lower().replace("’", "'"))
+    return bool(words) and all(w in _VAGUE_WORDS or w in _VAGUE_WISH for w in words) and any(w in _VAGUE_WISH for w in words)
+
+
+def mentions_past(text: str) -> bool:
+    """The usual or the last order is named somewhere, whatever else the message says."""
+    return bool(_USUAL.search(text) or _LAST.search(text))
+
+
+_DESSERT = re.compile(
+    r"dess?erts?|sweet|meetha|meethe|mitha|mithai|gulab|jamun|rasmalai|brownie|custard|chikki|chocolate|ice ?cream|"
+    r"kheer|halwa|cake|मीठ|मिठाई|डेज़र्ट|गुलाब|रसमलाई",
+    re.I,
+)
+
+
+def asks_dessert(text: str) -> bool:
+    return bool(_DESSERT.search(text))

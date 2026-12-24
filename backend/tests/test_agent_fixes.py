@@ -78,7 +78,7 @@ async def test_hinglish_and_several_sentences_get_the_same_treatment() -> None:
 
 async def test_a_question_that_only_the_model_asks_is_left_alone_when_the_code_asks_nothing() -> None:
     rig = Rig(say("Do you want it spicy or mild?"))
-    result = await rig.say("something nice")
+    result = await rig.say("something with paneer")
     assert result.text == "Do you want it spicy or mild?"
 
 
@@ -114,7 +114,7 @@ async def test_a_dish_id_no_tool_returned_is_sent_back_once_for_a_rewrite() -> N
 
 async def test_a_second_invented_id_is_cut_out_of_the_reply() -> None:
     rig = Rig(call(("search_restaurants", {})), say("Try D9999."), say("Options: Pav Bhaji (D2710). Or D9998 as well. Enjoy."))
-    result = await rig.say("something")
+    result = await rig.say("something spicy")
     assert result.text == "Options: Pav Bhaji. Enjoy." and len(rig.llm.calls) == 3
     assert "D9998" not in rig.state.messages[-1]["content"] and "D2710" in rig.state.messages[-1]["content"]
 
@@ -234,7 +234,7 @@ async def test_a_failed_profile_read_keeps_the_old_profile() -> None:
 
 
 def test_prompt_version_is_bumped_and_the_new_rules_are_in_it() -> None:
-    assert PROMPT_VERSION.startswith("genie-1.")
+    assert PROMPT_VERSION.startswith("genie-2.")
     prompt = build_system_prompt(None)
     assert "spice_max" in prompt and "Use get_menu only when the search finds nothing" in prompt
     assert "Only offer or suggest dishes that a tool returned" in prompt and "ask NOTHING" in prompt
@@ -296,7 +296,7 @@ def test_degenerate_replies_are_caught_only_when_nothing_else_will_be_shown() ->
 
 async def test_an_offer_with_no_real_dish_is_sent_back_once_and_the_rewrite_is_used() -> None:
     rig = Rig(call(("search_restaurants", {"query": "fried rice"})), say("Not available. Would you like to try chicken fried rice?"), say("Not available. Try Pav Bhaji (D2710) instead."))
-    result = await rig.say("egg fried rice please")
+    result = await rig.say("fried rice please")
     assert result.text == "Not available. Try Pav Bhaji instead." and len(rig.llm.calls) == 3
     note = rig.llm.calls[2]["messages"][-1]
     assert note["role"] == "user" and "names no dish that a tool returned" in note["content"]
@@ -304,13 +304,13 @@ async def test_an_offer_with_no_real_dish_is_sent_back_once_and_the_rewrite_is_u
 
 async def test_an_offer_that_stays_vague_is_cut_out_after_the_one_rewrite() -> None:
     rig = Rig(call(("search_restaurants", {})), say("No egg dishes. Try some chicken fried rice."), say("Still none. Why not try biryani? Egg is not available for you."))
-    result = await rig.say("egg fried rice")
+    result = await rig.say("fried rice")
     assert result.text == "Still none. Egg is not available for you." and len(rig.llm.calls) == 3
 
 
 async def test_a_reply_that_is_only_an_offer_becomes_the_safe_fallback_text() -> None:
     rig = Rig(say("How about biryani."), say("How about pizza instead."))
-    result = await rig.say("something")
+    result = await rig.say("something spicy")
     assert result.text == grounding.NO_MATCH_TEXT
 
 
@@ -330,5 +330,5 @@ async def test_an_empty_model_reply_is_fine_when_the_code_adds_the_preview_quest
 
 async def test_names_from_tool_results_make_an_offer_grounded() -> None:
     rig = Rig(call(("search_restaurants", {})), say("Not available. How about the Pav Bhaji instead?"))
-    result = await rig.say("something")
+    result = await rig.say("something spicy")
     assert len(rig.llm.calls) == 2 and "Pav Bhaji" in result.text

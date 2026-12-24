@@ -6,6 +6,8 @@ menu has):
   * a dish id (D1234) that no tool returned;
   * an offer ("try ...", "instead", "how about") that names no dish a tool returned;
   * "cheaper" / "sasta" about a dish that the tools' prices show is not;
+  * "best rated", "fastest" or "mildest" about a dish that the tools' numbers beat;
+  * Hindi letters inside Latin text (found in script.py, flagged here).
   * more than 3 dishes with prices the model wrote itself (found in listing.py, flagged here).
 Each gets ONE rewrite request per turn (loop.py). If the rewrite is still wrong, the offending
 sentences are cut out, so a made-up dish never reaches the user.
@@ -16,6 +18,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.agent import script
 from app.agent.render import SENTENCE_END
 from app.agent.state import SeenDish
 
@@ -37,11 +40,15 @@ class Problem:
     unknown_ids: frozenset[str] = field(default_factory=frozenset)
     vague_offer: bool = False  # offers something but names no real dish
     degenerate: bool = False  # empty, or not a sentence ("js")
-    false_claims: tuple[str, ...] = ()  # sentences calling a dish cheaper when it is not
+    false_claims: tuple[str, ...] = ()  # sentences the tools' numbers contradict (cheaper, best rated...)
     long_list: bool = False  # more than 3 dishes with prices the model wrote itself
+    stray_script: tuple[str, ...] = ()  # words in the wrong script ("behtरीन")
 
     def __bool__(self) -> bool:
-        return bool(self.unknown_ids) or self.vague_offer or self.degenerate or bool(self.false_claims) or self.long_list
+        return (
+            bool(self.unknown_ids or self.false_claims or self.stray_script)
+            or self.vague_offer or self.degenerate or self.long_list
+        )  # fmt: skip
 
 
 def dish_names_in(data: Any) -> set[str]:
@@ -142,6 +149,57 @@ def false_price_claims(text: str, dishes: Mapping[str, SeenDish], reference_ids:
     return false
 
 
+# ---- "best rated", "fastest", "mildest" ---------------------------------------------------------
+
+# (the words, the fact they are about, +1 when more is better)
+_SUPERLATIVES = (
+    (re.compile(
+        r"\b(?:best|highest|top)[- ]?(?:rated|rating)\b|\bsabse (?:ac+h+[iey]|zyada|jyada|best|high|top) rat(?:ing|ed)\b|"
+        r"सबसे (?:अच्छी|ज़्यादा|ज्यादा) रेटिंग", re.I), "rating", 1),
+    (re.compile(r"\b(?:fastest|quickest)\b|\bsabse (?:jaldi|tez|fast)\b|सबसे (?:जल्दी|तेज़|तेज)", re.I), "eta_min", -1),
+    (re.compile(r"\b(?:mildest|least spicy)\b|\bsabse (?:kam (?:teekh\w*|spicy|mirch)|mild)\b|सबसे कम तीख", re.I), "spice_level", -1),
+)  # fmt: skip
+
+
+def _values(ids: set[str] | frozenset[str], dishes: Mapping[str, SeenDish], fact: str, sign: int) -> list[float]:
+    found = [getattr(dishes[i], fact) for i in ids if i in dishes]
+    return [sign * v for v in found if v is not None]
+
+
+def _beaten(subject: _Mention, pools: list[set[str]], others: set[str], dishes: Mapping[str, SeenDish], fact: str, sign: int) -> bool:
+    """Is there a dish in the same comparison that beats the subject? `pools`: the dishes of each
+    search this turn, oldest first: the latest one that holds the subject is what it was compared in."""
+    pool = next((ids for ids in reversed(pools) if subject.ids & ids), others)
+    mine = _values(subject.ids, dishes, fact, sign)
+    theirs = _values(pool - subject.ids, dishes, fact, sign)
+    return bool(mine and theirs) and max(theirs) > max(mine)
+
+
+def false_superlatives(
+    text: str, dishes: Mapping[str, SeenDish], pools: list[set[str]], on_screen: set[str], restaurants: Mapping[str, str]
+) -> list[str]:
+    """Sentences calling a dish the best rated, fastest or mildest when the tools' numbers say another
+    one is. Only a claim that can be proved false is returned."""
+    false: list[str] = []
+    everything = on_screen.union(*pools) if pools else on_screen
+    places = [name.lower() for name in restaurants.values()]
+    sentences = [s for line in text.splitlines() for s in SENTENCE_END.split(line)]
+    previous: _Mention | None = None
+    for at, sentence in enumerate(sentences):
+        here = _mentions(sentence, dishes)
+        about_place = not here and any(name in sentence.lower() for name in places)  # a restaurant's own rating
+        following = next((m[0] for s in sentences[at + 1 :] if (m := _mentions(s, dishes))), None)
+        subject = here[0] if here else (following if sentence.rstrip().endswith(":") else previous or following)
+        previous = here[0] if here else previous
+        if subject is None or about_place or _NOT_A_CLAIM.search(sentence):
+            continue
+        for words, fact, sign in _SUPERLATIVES:
+            if words.search(sentence) and _beaten(subject, pools, everything, dishes, fact, sign):
+                false.append(sentence)
+                break
+    return false
+
+
 def _cut_claim(line: str, claim: str) -> str:
     """Drop a false claim. On an option line only the reason after the dash goes, not the dish."""
     if claim not in line:
@@ -169,8 +227,13 @@ def correction_note(p: Problem) -> str:
         )
     if p.false_claims:
         return NOTE_HEAD + (
-            "Your reply calls a dish cheaper, but the prices the tools returned say it is not: "
-            f"\"{' '.join(p.false_claims)}\". Compare the prices, then write your reply again."
+            "Your reply makes a claim (cheaper, best rated, fastest or mildest) that the numbers the tools returned "
+            f"contradict: \"{' '.join(p.false_claims)}\". Compare the numbers, then write your reply again."
+        )
+    if p.stray_script:
+        return NOTE_HEAD + (
+            f"Your reply has Hindi letters mixed into Latin text: {', '.join(p.stray_script[:8])}. Write the whole "
+            "reply in one script (Hinglish is Latin letters only). Write your reply again."
         )
     if p.long_list:
         return NOTE_HEAD + (
@@ -204,4 +267,6 @@ def repair(text: str, p: Problem) -> str:
         text = drop_sentences(text, re.compile("|".join(sorted(p.unknown_ids))))
     if p.vague_offer:
         text = drop_sentences(text, OFFER)
+    if p.stray_script:
+        text = script.drop_words(text, p.stray_script)
     return text or NO_MATCH_TEXT

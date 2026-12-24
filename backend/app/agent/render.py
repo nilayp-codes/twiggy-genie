@@ -9,11 +9,12 @@ import re
 from typing import Any
 
 from app.agent.reading import Lang
+from app.money import indian
 from app.schemas import CartItemView, OrderView, PreviewResult
 
 
 def _item_lines(items: list[CartItemView]) -> list[str]:
-    return [f"  - {i.qty} x {i.name}: Rs {i.line_total}" for i in items]
+    return [f"  - {i.qty} x {i.name}: Rs {indian(i.line_total)}" for i in items]
 
 
 def allergen_line(allergens: list[str]) -> str | None:
@@ -24,7 +25,7 @@ def allergen_line(allergens: list[str]) -> str | None:
 def render_preview(p: PreviewResult, notes: list[str]) -> str:
     """The order summary. `notes` are the code's own limit warnings; the server's warnings follow."""
     lines = [f"Order preview from {p.restaurant_name}:", *_item_lines(p.items)]
-    lines.append(f"Total: Rs {p.total}")
+    lines.append(f"Total: Rs {indian(p.total)}")
     lines.append(f"Delivery in about {p.eta_min} min to: {p.delivery_address}")
     contains = allergen_line(p.allergens)
     if contains:
@@ -102,6 +103,16 @@ _TEXT: dict[str, dict[Lang, str]] = {
         "en": "That preview is no longer valid (the cart or the time changed), so here is a fresh one.",
         "hinglish": "Woh preview ab valid nahi hai (cart ya time badal gaya), yeh naya preview hai.",
         "hi": "वह प्रीव्यू अब मान्य नहीं है (कार्ट या समय बदल गया), यह नया प्रीव्यू है।",
+    },
+    "what_food": {
+        "en": "What do you feel like eating: a particular dish, a cuisine, or something spicy, sweet or light?",
+        "hinglish": "Aaj kya khaane ka mann hai: koi dish, cuisine, ya kuch teekha, meetha ya halka?",
+        "hi": "आज क्या खाने का मन है: कोई डिश, कोई क्यूज़ीन, या कुछ तीखा, मीठा या हल्का?",
+    },
+    "no_usual": {
+        "en": "You have no past orders yet, so there is no usual to repeat.",
+        "hinglish": "Aapka abhi tak koi purana order nahi hai, isliye usual abhi kuch nahi hai.",
+        "hi": "आपका अभी तक कोई पुराना ऑर्डर नहीं है, इसलिए दोहराने को कुछ नहीं है।",
     },
     "usual_none": {
         "en": "You have no past orders yet, so there is nothing to repeat. What would you like to eat?",
@@ -181,7 +192,7 @@ def preview_question(p: PreviewResult, lang: Lang = "en") -> str:
 
 
 def high_value_question(total: int, lang: Lang = "en") -> str:
-    return say("high_value", lang, total=total)
+    return say("high_value", lang, total=indian(total))
 
 
 def reask_order(lang: Lang = "en") -> str:
@@ -203,7 +214,7 @@ def declined_cancel(order_id: str, lang: Lang = "en") -> str:
 def render_order(o: OrderView, lang: Lang = "en") -> str:
     lines = [say("placed", lang, order_id=o.order_id), f"Status: {o.status}", f"From {o.restaurant_name}:"]
     lines += _item_lines(o.items)
-    lines.append(f"Total: Rs {o.total}")
+    lines.append(f"Total: Rs {indian(o.total)}")
     lines.append(f"Delivery in about {o.eta_min} min to: {o.delivery_address}")
     return "\n".join(lines)
 
@@ -213,7 +224,7 @@ def render_cancelled(o: OrderView, lang: Lang = "en") -> str:
 
 
 def cancel_question(o: OrderView, lang: Lang = "en") -> str:
-    return say("cancel_question", lang, order_id=o.order_id, name=o.restaurant_name, total=o.total, status=o.status)
+    return say("cancel_question", lang, order_id=o.order_id, name=o.restaurant_name, total=indian(o.total), status=o.status)
 
 
 def render_error(error: dict[str, Any]) -> str:

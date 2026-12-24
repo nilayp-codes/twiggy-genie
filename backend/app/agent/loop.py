@@ -3,6 +3,7 @@
 One call = one user message:  run_turn(state, text) -> TurnResult (with the new state).
 
     gate decision  --"model"-->  about past orders? (usual.py)  --yes-->  code calls the tools, no LLM
+                                 nothing to search on ("kuch bhi")? --yes-->  code asks one question
                                  --no-->  LLM  <->  tools (up to 8 rounds)  -->  final text
                    --other----->  code answers (place / cancel / ask again), no LLM
 
@@ -21,7 +22,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
 
-from app.agent import gate, grounding, history, listing, reading, render, usual
+from app.agent import blocked, gate, grounding, history, listing, reading, render, script, usual
 from app.agent.budget import BudgetExceeded
 from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
 from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
@@ -44,6 +45,14 @@ CANCEL_MARKER = "[The system then asked the user to confirm the cancellation.]"
 _COPIED_MARKER = re.compile(r"[ \t]*\[\s*The system [^\]]*\]")
 # Tools that are held back when the user only asked to see dishes ("options dikhao").
 SHOW_BLOCKED = CART_CHANGING | {"preview_order"}
+# A cart tool refused because of the profile: the user is told (blocked.py).
+PROFILE_CODES = frozenset({"ALLERGEN_CONFLICT", "DIET_CONFLICT"})
+NO_USUAL_NOTE = (
+    "The user has no past orders, and the app has already told them there is no usual yet. Do not mention it and "
+    "do not call get_usual_orders. Handle the rest of their message: search for it, and if it exists and they are "
+    "ordering it, add the best match and call preview_order."
+)
+_PAST_TALK = re.compile(r"\busual\b|past order|purana order|pichla order", re.I)
 # The model repeating a budget warning that the preview card already carries.
 BUDGET_TALK = re.compile(r"\bbudget\b|बजट|\b(over|above) your (Rs|₹)", re.I)
 
@@ -81,6 +90,7 @@ class TurnResult(BaseModel):
     cancelled_order_id: str | None = None
     # `text` without the rendered preview block, for a screen that draws the preview as its own card.
     card_text: str | None = None  # None when this turn opened no preview
+    confirm_total: int | None = None  # the amount the second "yes" is being asked for (above Rs 2,000)
 
 
 @dataclass
@@ -109,6 +119,9 @@ class _Turn:
     searches: list[tuple[set[str], int]] = field(default_factory=list)  # (dish ids returned, dishes matched)
     budget_on_card: bool = False
     read_back: set[str] = field(default_factory=set)  # dishes of a cart or order result read this turn
+    refused: list[dict[str, Any]] = field(default_factory=list)  # details of cart calls the profile blocked
+    no_usual: bool = False  # the message named a usual and there is no past order
+    dessert_ok: bool = False  # something sweet was asked for, now or just before
 
 
 def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
@@ -171,6 +184,8 @@ class Genie:
             st.pending_usual = None  # an offer of past orders is answered by the next message or not at all
             if job is not None:
                 text, ended = await self._usual_turn(st, ctx, job, user_text), "gate"
+            elif decision.kind == "model" and _is_vague(st, decision, user_text):
+                text, ended = _ask_what(st, ctx, user_text), "gate"
             elif decision.kind == "model":
                 text, ended = await self._model_turn(st, ctx, user_text)
             else:
@@ -188,18 +203,22 @@ class Genie:
         return TurnResult(
             state=st, text=text, ended_by=ended, llm_calls=ctx.llm_calls, tool_calls=ctx.tool_calls,
             placed_order_id=ctx.placed_order_id, cancelled_order_id=ctx.cancelled_order_id, card_text=card_text,
+            confirm_total=st.pending_preview.total if st.pending_preview and st.high_value_asked else None,
         )  # fmt: skip
 
     # ---- the model's turn -------------------------------------------------------------------
 
     async def _model_turn(self, st: ConversationState, ctx: _Turn, user_text: str) -> tuple[str, EndedBy]:
         st.messages.append({"role": "user", "content": user_text})
+        ctx.dessert_ok = any(reading.asks_dessert(t) for t in _recent_user_messages(st))
+        if reading.mentions_past(user_text):
+            await self._check_usual(st, ctx)
         tools = tools_for_model(await self._tool_specs())
         if ctx.show_only:
             tools = [t for t in tools if t["function"]["name"] not in SHOW_BLOCKED]
         corrected = False  # at most one rewrite request per turn (grounding.py)
         for _ in range(self._max_rounds):
-            note = "\n".join(n for n in (gate.state_note(st), ctx.language_note) if n)
+            note = "\n".join(n for n in (gate.state_note(st), ctx.language_note, NO_USUAL_NOTE if ctx.no_usual else None) if n)
             system = build_system_prompt(st.profile, note or None)
             sent = history.recent(st.messages, history.MAX_HISTORY_CHARS)
             result = await self._llm.chat([{"role": "system", "content": system}, *sent], tools, model=self._model)
@@ -227,6 +246,12 @@ class Genie:
                 return self._close_turn(st, ctx, ""), "answer"
         return self._close_turn(st, ctx, render.STEP_LIMIT_TEXT), "step_limit"
 
+    async def _check_usual(self, st: ConversationState, ctx: _Turn) -> None:
+        """"Mera usual aur ek lassi": with no past orders the user is told, and the rest still goes on."""
+        res = await self._call(ctx, "get_usual_orders", {"limit": 1})
+        if res.ok and not res.data.get("orders"):
+            ctx.no_usual = True
+
     async def _run_model_tool(self, st: ConversationState, ctx: _Turn, name: str, args: dict[str, Any], bad_args: str | None) -> str:
         """Run one tool the model asked for and return the text the model will read."""
         if bad_args is not None:
@@ -241,25 +266,21 @@ class Genie:
         if name == "request_cancel":
             return await self._request_cancel(st, ctx, args)
         res = await self._call(ctx, name, args)
+        if not res.ok and name in CART_CHANGING and res.data.get("code") in PROFILE_CODES:
+            ctx.refused.append(res.data.get("details") or {})
         return await self._after_tool(st, ctx, name, args, res)
 
     async def _after_tool(self, st: ConversationState, ctx: _Turn, name: str, args: dict[str, Any], res: ToolResult) -> str:
         """Code-side bookkeeping after a tool ran: limits, clearing a stale preview, storing a new one."""
         if not res.ok:
             return res.text
-        st.seen_dish_ids.update(grounding.DISH_ID.findall(res.text))
-        st.seen_dish_names |= grounding.dish_names_in(res.data)
-        listing.remember(st, res.data)
+        if name in ("search_restaurants", "get_menu"):
+            return self._after_search(st, ctx, name, args, res.data)
+        _remember(st, res.data)
         ctx.read_back |= {str(i["dish_id"]) for i in res.data.get("items", [])}
         if name in CART_RESULTS:
             st.cart_items = int(res.data.get("item_count", 0))
             st.cart_ids = [str(i["dish_id"]) for i in res.data.get("items", [])]
-        if name == "search_restaurants":
-            _remember_limits(st, ctx, args)
-            ctx.not_found = ctx.not_found or _missing_cuisine(st, ctx, args, res.data)
-        if name in ("search_restaurants", "get_menu"):
-            ctx.searches.append(listing.matched(res.data))
-            return json.dumps(listing.for_model(res.data), ensure_ascii=False)
         if name in CART_CHANGING:
             _forget_preview(st, ctx)  # any cart change voids the shown preview (D-23)
         if name == "preview_order":
@@ -267,8 +288,20 @@ class Genie:
         if name in CART_RESULTS:
             notes = gate.limit_warnings(st.limits, int(res.data.get("subtotal", 0)), res.data.get("eta_min"))
             if notes:
-                return json.dumps({**res.data, "limit_check": notes}, ensure_ascii=False)
+                data = {**res.data, "warnings": gate.one_budget(res.data.get("warnings", []), st.limits)}
+                return json.dumps({**data, "limit_check": notes}, ensure_ascii=False)
         return res.text
+
+    def _after_search(self, st: ConversationState, ctx: _Turn, name: str, args: dict[str, Any], data: dict[str, Any]) -> str:
+        """A search or menu result: remember it, and give the model its copy (no desserts unless asked)."""
+        if not (ctx.dessert_ok or reading.asks_dessert(f"{args.get('query', '')} {args.get('cuisine', '')}")):
+            data = listing.without_desserts(data)
+        _remember(st, data)
+        if name == "search_restaurants":
+            _remember_limits(st, ctx, args)
+            ctx.not_found = ctx.not_found or _missing_cuisine(st, ctx, args, data)
+        ctx.searches.append(listing.matched(data))
+        return json.dumps(listing.for_model(data), ensure_ascii=False)
 
     async def _on_preview(self, st: ConversationState, ctx: _Turn, res: ToolResult) -> str:
         try:
@@ -285,7 +318,9 @@ class Genie:
         return json.dumps(view, ensure_ascii=False)
 
     def _show_preview(self, st: ConversationState, ctx: _Turn, pv: PreviewResult) -> list[str]:
-        """Remember `pv` as the one open question and prepare the text that shows it. Returns the limit notes."""
+        """Remember `pv` as the one open question and prepare the text that shows it. Returns the limit notes.
+        `pv.warnings` is trimmed in place: a limit the user stated replaces the profile's budget warning."""
+        pv.warnings = gate.one_budget(pv.warnings, st.limits)
         notes = gate.limit_warnings(st.limits, pv.total, pv.eta_min)
         st.pending_preview = PendingPreview(
             confirmation_id=pv.confirmation_id, total=pv.total, eta_min=pv.eta_min,
@@ -447,8 +482,11 @@ class Genie:
         pv = st.pending_preview
         preview_asked = pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)
         cancel_asked = st.pending_cancel is not None and st.pending_cancel.asked_turn == st.turn and bool(ctx.cancel_text)
+        said, model_text = _code_lines(st, ctx, model_text)
         words = self._tidy(st, ctx, model_text, preview_asked=preview_asked, code_asks=preview_asked or cancel_asked, for_history=for_history)
-        parts = [words.strip()] if words.strip() else []
+        # In the history a marker, so the model knows the user was told and does not copy the sentence.
+        parts = [f"[The system told the user: {line}]" for line in said] if for_history else said
+        parts = [*parts, words.strip()] if words.strip() else [*parts]
         if preview_asked:
             parts.append(PREVIEW_MARKER if for_history else str(ctx.preview_text))
         if cancel_asked:
@@ -484,9 +522,12 @@ class Genie:
         code_question = (pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)) or bool(ctx.cancel_text)
         problem = grounding.check(text, st.seen_dish_ids, st.seen_dish_names, expect_text=not code_question)
         searched = set().union(*(ids for ids, _ in ctx.searches))
-        claims = grounding.false_price_claims(text, st.dishes, set(st.shown_ids) | set(st.cart_ids), searched)
+        on_screen = set(st.shown_ids) | set(st.cart_ids)
+        claims = grounding.false_price_claims(text, st.dishes, on_screen, searched)
+        claims += grounding.false_superlatives(text, st.dishes, [ids for ids, _ in ctx.searches], on_screen, st.restaurants)
         long_list = listing.too_many(text, st, ctx.read_back | set(st.cart_ids))
-        return replace(problem, false_claims=tuple(claims), long_list=long_list)
+        stray = script.stray_words(text, ctx.lang)
+        return replace(problem, false_claims=tuple(dict.fromkeys(claims)), long_list=long_list, stray_script=stray)
 
     def _repaired(self, st: ConversationState, ctx: _Turn, text: str, problem: grounding.Problem) -> str:
         """The reply when the one rewrite did not fix it: a long list is rebuilt, bad sentences are cut."""
@@ -537,6 +578,49 @@ class Genie:
             completion_tokens=sum(c.completion_tokens for c in calls), cost_usd=sum(c.cost_usd for c in calls),
             latency_ms=sum(c.latency_ms for c in calls),
         )  # fmt: skip
+
+
+def _remember(st: ConversationState, data: dict[str, Any]) -> None:
+    """Every dish a tool returned may be named from now on."""
+    st.seen_dish_ids.update(grounding.DISH_ID.findall(json.dumps(data)))
+    st.seen_dish_names |= grounding.dish_names_in(data)
+    listing.remember(st, data)
+
+
+def _recent_user_messages(st: ConversationState) -> list[str]:
+    said = [str(m["content"]) for m in st.messages if m["role"] == "user"]
+    return [t for t in said if not t.startswith(grounding.NOTE_HEAD)][-3:]
+
+
+def _is_vague(st: ConversationState, decision: gate.Decision, text: str) -> bool:
+    """A wish with nothing to search on, at a point where there is nothing to choose from: after a
+    list or a question, "kuch bhi" means "you pick" and goes to the model."""
+    if decision.drop_pending or not reading.is_vague(text):
+        return False
+    said = next((str(m["content"]) for m in reversed(st.messages) if m["role"] == "assistant" and m.get("content")), "")
+    return not ("?" in said or listing.DISH_ID.search(said))
+
+
+def _ask_what(st: ConversationState, ctx: _Turn, user_text: str) -> str:
+    """Exactly one question and no search, written by code, so no model can skip or double it."""
+    question = render.say("what_food", ctx.lang)
+    st.limits = Limits()
+    st.messages.append({"role": "user", "content": user_text})
+    st.messages.append({"role": "assistant", "content": question})
+    return question
+
+
+def _code_lines(st: ConversationState, ctx: _Turn, model_text: str) -> tuple[list[str], str]:
+    """(the lines code puts above the model's words, those words without their own copy of them)."""
+    said: list[str] = []
+    if ctx.no_usual:
+        said.append(render.say("no_usual", ctx.lang))
+        model_text = grounding.drop_sentences(model_text, _PAST_TALK)
+    stopped = blocked.asked(ctx.said, st.profile, ctx.refused)
+    if stopped:
+        said.append(blocked.line(stopped, ctx.lang))
+        model_text = blocked.without_echo(model_text, stopped)
+    return said, model_text
 
 
 def _record(r: LLMResult) -> LLMCallRecord:

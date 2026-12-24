@@ -213,7 +213,7 @@ def test_order_by_chat_events_reload_and_no_secrets(server: Server) -> None:
     assert of(events, "cart")[0]["cart"]["subtotal"] == 343
     preview = of(events, "preview")[0]["preview"]
     assert preview["total"] == 343 and not {"confirmation_id", "next_step"} & set(preview)
-    assert of(events, "done") == [{"ended_by": "answer", "lang": "en"}]  # no cost, no token counts
+    assert of(events, "done") == [{"ended_by": "answer", "lang": "en", "price_limit": None}]  # no cost, no token counts
     # The card draws the items, so the text has only the model's words and the question.
     assert reply_text(events).startswith("I picked the dosa.\n\nShall I place this order?")
     assert "Order preview from" not in reply_text(events) and "Rs 343" not in reply_text(events)
@@ -230,7 +230,7 @@ def test_order_by_chat_events_reload_and_no_secrets(server: Server) -> None:
     assert body["messages"][1]["text"] == reply_text(events) and body["messages"][3]["text"] == reply_text(second)
     assert body["messages"][1]["preview"]["preview"]["total"] == 343 and body["messages"][3]["preview"] is None
     assert [t["name"] for t in body["messages"][1]["tools"]] == ["add_to_cart", "preview_order"]
-    assert set(body) == {"id", "title", "busy", "updated_at", "messages", "lang"}  # never the agent state
+    assert set(body) == {"id", "title", "busy", "updated_at", "messages", "lang", "price_limit"}  # never the agent state
     listed = httpx2.get(f"{server.url}/api/conversations", headers=auth(token), timeout=30).json()
     assert [c["id"] for c in listed] == [cid] and listed[0]["title"].startswith("one mysore")
 
@@ -379,7 +379,7 @@ def test_model_outage_or_spend_stop_is_the_friendly_text(server: Server, error: 
     server.app.state.chat.llm = FailingLLM(error)
     r = send(server, token, "also something sweet", cid)
     events = parse(r.text)
-    assert reply_text(events) == render.BUSY_TEXT and of(events, "done") == [{"ended_by": "busy", "lang": "en"}]
+    assert reply_text(events) == render.BUSY_TEXT and of(events, "done") == [{"ended_by": "busy", "lang": "en", "price_limit": None}]
     assert "budget" not in r.text.lower() and "$" not in r.text and "quota" not in r.text
     assert httpx2.get(f"{server.url}/api/cart", headers=auth(token), timeout=30).json()["item_count"] == 1
     assert saved(server, token, cid)["messages"][-1]["text"] == render.BUSY_TEXT

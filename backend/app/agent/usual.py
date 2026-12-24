@@ -11,6 +11,7 @@ from typing import Any
 from app.agent import gate, reading, render
 from app.agent.reading import Lang
 from app.agent.state import ConversationState
+from app.money import indian
 from app.schemas import CartItemView, UsualOrder, UsualOrdersResult
 from app.services.reorder import MESSAGE_PREFIX
 
@@ -63,11 +64,11 @@ def _offer(orders: list[UsualOrder], intro_key: str, lang: Lang) -> Choice:
     if len(orders) == 1:
         only = orders[0]
         words = render.say(
-            "usual_offer_one", lang, what=dishes_label(only.items), name=only.restaurant_name, total=only.total
+            "usual_offer_one", lang, what=dishes_label(only.items), name=only.restaurant_name, total=indian(only.total)
         )
         return Choice(words, offer=orders)
     lines = [
-        f"{n}. {dishes_label(o.items)}, {o.restaurant_name} · Rs {o.total}" for n, o in enumerate(orders, 1)
+        f"{n}. {dishes_label(o.items)}, {o.restaurant_name} · Rs {indian(o.total)}" for n, o in enumerate(orders, 1)
     ]
     return Choice(render.say(intro_key, lang) + "\n" + "\n".join(lines), offer=orders)
 

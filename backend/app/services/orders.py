@@ -4,6 +4,7 @@ place_order is the one door to creating an order. It needs a valid confirmation 
 from preview_order, and runs in a single transaction.
 """
 
+import math
 from datetime import datetime
 from typing import Any
 
@@ -18,7 +19,7 @@ from app.models import Confirmation, Order, Restaurant, User
 from app.schemas import CartItemView, OrderHistoryItem, OrderView
 from app.services import cart as cart_service
 from app.services import reorder
-from app.services.simulator import CANCELLABLE, SimResult, compute_status
+from app.services.simulator import CANCELLABLE, OrderStatus, SimResult, compute_status, delivers_at
 
 
 def _fail(code: ErrorCode, message: str, **details: Any) -> DomainError:
@@ -138,7 +139,17 @@ def _order_view(db: Session, order: Order, now: datetime) -> OrderView:
         placed_at=as_utc(order.placed_at),
         cancelled_at=as_utc(order.cancelled_at) if order.cancelled_at else None,
         next_status_at=sim.next_change_at,
+        minutes_left=_minutes_left(order, sim, now),
+        sim_speed=get_settings().sim_speed,
     )
+
+
+def _minutes_left(order: Order, sim: SimResult, now: datetime) -> int | None:
+    """Whole minutes until delivery, rounded up, at the speed the simulator really runs."""
+    if sim.status in (OrderStatus.DELIVERED, OrderStatus.CANCELLED):
+        return None
+    due = delivers_at(as_utc(order.placed_at), order.prep_min, order.travel_min, get_settings().sim_speed)
+    return max(1, math.ceil((due - now).total_seconds() / 60))
 
 
 def _owned_order(db: Session, user: User, order_id: str) -> Order:

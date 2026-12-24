@@ -19,6 +19,8 @@ from pydantic import BaseModel
 
 from app.agent.state import ConversationState, Limits, PendingPreview
 from app.clock import as_utc
+from app.money import indian
+from app.services.cart import OVER_BUDGET
 
 Reply = Literal["yes", "no", "unclear"]
 
@@ -131,10 +133,18 @@ def limit_warnings(limits: Limits, total: int, eta_min: int | None) -> list[str]
     """Plain-language notes when a cart or preview breaks what the user asked for. A warning, never a block."""
     notes: list[str] = []
     if limits.max_price is not None and total > limits.max_price:
-        notes.append(f"Rs {total}, over your Rs {limits.max_price} budget")
+        notes.append(f"Rs {indian(total)}, over your Rs {indian(limits.max_price)} budget")
     if limits.max_eta_min is not None and eta_min is not None and eta_min > limits.max_eta_min:
         notes.append(f"{eta_min} min, over your {limits.max_eta_min} min limit")
     return notes
+
+
+def one_budget(warnings: list[str], limits: Limits) -> list[str]:
+    """One budget at a time: once the user states a limit in the chat, the profile's usual budget is
+    not warned about as well."""
+    if limits.max_price is None:
+        return list(warnings)
+    return [w for w in warnings if OVER_BUDGET not in w]
 
 
 def limits_note(limits: Limits) -> str | None:

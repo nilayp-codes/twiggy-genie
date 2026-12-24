@@ -514,7 +514,7 @@ async def test_haan_but_make_it_two_goes_to_the_model_and_places_nothing() -> No
 
 async def test_high_value_expired_and_cancel_texts_are_in_hinglish() -> None:
     rig = await _previewed(price=2500)
-    assert "Rs 2500 ka hai" in (await rig.say("haan")).text
+    assert "Rs 2,500 ka hai" in (await rig.say("haan")).text
     rig.clock.advance(20)
     expired = await rig.say("haan")
     assert expired.text.startswith("Woh preview expire ho gaya") and "Yeh order place kar doon?" in expired.text
@@ -543,7 +543,7 @@ async def test_a_reply_with_no_language_keeps_hinglish(reply: str) -> None:
 async def test_yes_and_no_keep_hindi_through_the_high_value_question() -> None:
     rig = Rig(call(("add_to_cart", {"dish_id": "D2710"})), call(("preview_order", {})), say(""), price=2500)
     await rig.say("पाव भाजी भेज दो")
-    assert "Rs 2500 का है" in (await rig.say("yes")).text
+    assert "Rs 2,500 का है" in (await rig.say("yes")).text
     assert (await rig.say("no")).text.startswith("ठीक है")
 
 
@@ -718,7 +718,7 @@ async def test_a_false_claim_gets_one_rewrite_and_the_rewrite_is_used() -> None:
     rig = rig_with("D2200 is cheaper than D2118.", again="D2301 is cheaper than D2118.")
     result = await rig.say("sasta biryani batao")
     assert result.text == "Veg Dum Biryani from Spice Junction 40 is cheaper than Veg Dum Biryani from Sweet Kitchen 36."
-    assert len(rig.llm.calls) == 3 and "prices the tools returned" in rig.llm.calls[2]["messages"][-1]["content"]
+    assert len(rig.llm.calls) == 3 and "numbers the tools returned" in rig.llm.calls[2]["messages"][-1]["content"]
 
 
 async def test_a_claim_that_stays_false_is_cut_but_the_option_stays() -> None:

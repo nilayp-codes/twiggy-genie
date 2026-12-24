@@ -220,6 +220,8 @@ class OrderView(BaseModel):
     placed_at: datetime
     cancelled_at: datetime | None
     next_status_at: datetime | None  # when the status is next expected to change
+    minutes_left: int | None = None  # until delivery, in real minutes; None once it is over
+    sim_speed: float = 1.0  # above 1 the demo's deliveries run faster than real time
 
 
 class UsualOrder(BaseModel):
@@ -406,6 +408,7 @@ class MessageView(BaseModel):
     text: str
     tools: list[ToolTrace]
     preview: dict[str, Any] | None
+    confirm_total: int | None = None  # this reply asked for the second "yes" on this amount
     created_at: datetime
 
 
@@ -419,3 +422,4 @@ class ConversationSummary(BaseModel):
 class ConversationDetail(ConversationSummary):
     messages: list[MessageView]
     lang: str = "en"  # en | hinglish | hi: the language of the lines the web app writes itself
+    price_limit: int | None = None  # stated in this chat: the cart panel warns about this one

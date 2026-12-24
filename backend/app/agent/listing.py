@@ -11,6 +11,7 @@ from typing import Any
 
 from app.agent.reading import Lang
 from app.agent.state import ConversationState, SeenDish
+from app.money import indian
 
 MAX_OPTIONS = 3
 DISH_ID = re.compile(r"\bD\d{4}\b")
@@ -86,6 +87,28 @@ def for_model(data: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
+# The sweet dishes in the dataset (a test checks each name exists).
+DESSERTS = ("gulab jamun", "rasmalai", "chocolate brownie", "fruit custard", "peanut chikki")
+
+
+def _is_dessert(dish: dict[str, Any]) -> bool:
+    return str(dish.get("name", "")).lower().startswith(DESSERTS)
+
+
+def without_desserts(data: dict[str, Any]) -> dict[str, Any]:
+    """A search or menu result without its sweet dishes, so a meal is never answered with one. When
+    there is nothing else (a dessert shop), the result stays as it is."""
+    hits = [
+        {**r, "matching_dishes": [d for d in r.get("matching_dishes", []) if not _is_dessert(d)]}
+        for r in data.get("restaurants", [])
+    ]
+    hits = [r for r in hits if r["matching_dishes"]]
+    if "restaurants" in data:
+        return {**data, "restaurants": hits} if hits else data
+    dishes = [d for d in data.get("dishes", []) if not _is_dessert(d)]
+    return {**data, "dishes": dishes} if dishes else data
+
+
 # ---- option lines -----------------------------------------------------------------------------
 
 
@@ -154,7 +177,7 @@ def option_line(key: str, dish: SeenDish, *, details: bool = False) -> str:
     wait = f" · {dish.eta_min} min" if dish.eta_min else ""
     rating = f" · rated {dish.rating}" if details and dish.rating else ""
     spice = f" · spice {dish.spice_level}/5" if details and dish.spice_level is not None else ""
-    return f"{dish.name} ({key}){place} · Rs {dish.price}{wait}{rating}{spice}"
+    return f"{dish.name} ({key}){place} · Rs {indian(dish.price)}{wait}{rating}{spice}"
 
 
 def format_options(

@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.clock import utcnow
 from app.errors import DomainError, ErrorCode
+from app.money import indian
 from app.models import Cart, CartItem, Dish, Restaurant, User
 from app.schemas import CartItemView, CartView
 from app.services.eta import eta_min, haversine_km, travel_min
@@ -89,9 +90,12 @@ def delivery_timing(user: User, state: CartState) -> Timing | None:
     return Timing(prep_min=prep, travel_min=travel_min(km), eta_min=eta_min(prep, km))
 
 
+OVER_BUDGET = " is above your budget of "  # the agent drops this warning when the user states a limit
+
+
 def budget_warnings(user: User, total: int) -> list[str]:
     if total > user.default_budget:
-        return [f"Total ₹{total} is above your budget of ₹{user.default_budget}."]
+        return [f"Total ₹{indian(total)}{OVER_BUDGET}₹{indian(user.default_budget)}."]
     return []
 
 

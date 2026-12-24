@@ -68,6 +68,12 @@ def compute_status(
     return SimResult(status, None)
 
 
+def delivers_at(placed_at: datetime, prep_min: int, travel_min: int, sim_speed: float = 1.0) -> datetime:
+    """When an order that is not cancelled arrives: the last boundary of compute_status."""
+    total = max(prep_min, PREPARE_AFTER_MIN) + travel_min
+    return placed_at + timedelta(minutes=_sim_to_real_min(total, sim_speed))
+
+
 def _real_to_sim_min(real_min: float, sim_speed: float) -> float:
     # Until the cancel window closes, 1 real minute = 1 simulated minute; after it, sim_speed.
     if real_min <= PREPARE_AFTER_MIN:

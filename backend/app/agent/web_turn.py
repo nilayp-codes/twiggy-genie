@@ -113,14 +113,8 @@ async def _send_view(send: Send, name: str, read: Callable[..., dict[str, Any] |
 
 
 def _card(shown: PreviewShown) -> dict[str, Any]:
-    """The preview card's data. The stated limit (a note) and the profile budget (a server warning) can
-    both be exceeded, which put two "over budget" lines on one card; the card keeps the stated one.
-    Web only: the CLI, the evals and the MCP tool output still carry both."""
-    preview = shown.preview
-    if any(note.endswith(" budget") for note in shown.notes):
-        kept = [w for w in preview["warnings"] if " above your budget of " not in w]
-        preview = {**preview, "warnings": kept}
-    return {"preview": preview, "notes": shown.notes}
+    """The preview card's data."""
+    return {"preview": shown.preview, "notes": shown.notes}
 
 
 class _Watcher:
@@ -216,15 +210,19 @@ async def _answer(turn: WebTurn, watcher: _Watcher, result: TurnResult, send: Se
     preview = watcher.preview if _still_waiting(result) else None
     # With a preview card on screen, the item list in the text would show the same order twice.
     text = result.card_text if preview is not None and result.card_text is not None else result.text
-    saved = await _save(turn, result, store.Reply(text=text, tools=watcher.trace, preview=preview))
+    confirm = result.confirm_total
+    saved = await _save(turn, result, store.Reply(text=text, tools=watcher.trace, preview=preview, confirm_total=confirm))
     if preview is not None:
         send("preview", preview)  # saved and sent in the same shape
+    if confirm is not None:
+        send("confirm", {"total": confirm})  # the second question above Rs 2,000 gets its own buttons
     for piece in chunks(text):
         send("token", {"text": piece})
     if not saved:
         return "error", {"code": "NOT_SAVED", "message": NOT_SAVED_TEXT}
     ended_by = "busy" if result.ended_by in ("budget", "llm_down") else result.ended_by
-    return "done", {"ended_by": ended_by, "lang": result.state.lang}  # lang: for the lines code adds later
+    # lang: for the lines code adds later. price_limit: stated in this chat, for the cart panel.
+    return "done", {"ended_by": ended_by, "lang": result.state.lang, "price_limit": result.state.limits.max_price}
 
 
 async def _release(turn: WebTurn) -> bool:
