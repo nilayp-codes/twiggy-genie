@@ -14,7 +14,7 @@ from app.config import get_settings
 from app.db import init_db
 from app.mcp_server import create_mcp_app
 from app.ratelimit import RateLimiter
-from app.routes import auth, cart, catalog, chat, eval_token, health, orders, profile, restaurants
+from app.routes import auth, cart, catalog, chat, eval_token, health, orders, orders_stream, profile, restaurants
 from app.routes.errors import install_error_handlers
 from app.seed import seed_if_empty
 
@@ -39,6 +39,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
     app.state.chat = runtime
+    app.state.order_streams = orders_stream.StreamRuntime()
     app.state.chat_limiter = RateLimiter(settings.rate_limit_chat_per_min)
     app.state.auth_limiter = RateLimiter(settings.rate_limit_auth_per_min)
     app.state.summary_limiter = RateLimiter(settings.rate_limit_summary_per_min)
@@ -52,7 +53,7 @@ def create_app() -> FastAPI:
     )
     install_error_handlers(app)
 
-    for module in (health, eval_token, auth, profile, restaurants, catalog, cart, orders, chat):
+    for module in (health, eval_token, auth, profile, restaurants, catalog, cart, orders, orders_stream, chat):
         app.include_router(module.router)
     app.mount("/", mcp_app)  # last: Mount("/") matches every path, so routes above go first
     return app

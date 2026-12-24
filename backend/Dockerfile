@@ -27,4 +27,6 @@ USER app
 
 # Render sets $PORT (10000); 8000 is the local default.
 # --proxy-headers: trust X-Forwarded-Proto/For from Render's proxy.
-CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*'"]
+# --timeout-graceful-shutdown: a live order stream can stay open for an hour. After 5 s uvicorn closes it
+# (the browser reconnects), so that shutdown can go on to let running chat turns save (20 s more).
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers --forwarded-allow-ips='*' --timeout-graceful-shutdown 5"]
