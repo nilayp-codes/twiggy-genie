@@ -21,6 +21,7 @@ class RecordingTools:
         self.inner = inner
         self.turn = 0
         self.records: list[ToolRec] = []
+        self.last = ""
 
     async def list_tools(self) -> list[ToolSpec]:
         return await self.inner.list_tools()
@@ -28,7 +29,10 @@ class RecordingTools:
     async def call_tool(self, name: str, arguments: dict[str, Any]) -> ToolResult:
         res = await self.inner.call_tool(name, arguments)
         shown = {k: ("(stored by the system)" if k == "confirmation_id" else v) for k, v in arguments.items()}
-        if name != "get_profile":  # read at the start of every turn by the agent; not part of the conversation
+        # The agent reads the profile and then the cart at the start of every turn: not part of the conversation.
+        own_read = name == "get_profile" or (name == "view_cart" and self.last == "get_profile")
+        self.last = name
+        if not own_read:
             self.records.append(ToolRec(self.turn, name, shown, res.ok, res.text))
         return res
 

@@ -242,9 +242,9 @@ def test_order_by_chat_events_reload_and_no_secrets(server: Server) -> None:
     assert preview["total"] == 343 and not {"confirmation_id", "next_step"} & set(preview)
     assert of(events, "done") == [{"ended_by": "answer", "lang": "en", "price_limit": None}]  # no cost, no token counts
     # The card draws the items, so the text has only the model's words and the question.
-    assert reply_text(events).startswith("I picked the dosa.\n\nShall I place this order?")
+    assert reply_text(events).startswith("I picked the dosa.\n\nReady to order?")
     assert "Order preview from" not in reply_text(events) and "Rs 343" not in reply_text(events)
-    assert len(of(events, "token")) > 3
+    assert len(of(events, "token")) > 1
 
     cid = conversation_of(events)
     second = chat(server, token, "yes", cid)
@@ -501,7 +501,7 @@ def test_a_refreshed_preview_is_text_plus_card_too(server: Server) -> None:
         db.commit()
     events = chat(server, token, "yes", cid)
     assert of(events, "preview") and orders_of(token) == []
-    assert reply_text(events).startswith("That preview has expired") and "Shall I place this order?" in reply_text(events)
+    assert reply_text(events).startswith("That preview has expired") and "Ready to order?" in reply_text(events)
     assert "Order preview from" not in reply_text(events)
     with SessionLocal() as db:  # the model's history is as before: no rendered block, no card text
         conv = db.get(Conversation, cid)
@@ -622,3 +622,54 @@ def test_one_failed_save_is_retried(server: Server, monkeypatch: pytest.MonkeyPa
     server.llm(say("Hello."))
     events = chat(server, token, "hi")
     assert of(events, "done") and len(saved(server, token, conversation_of(events))["messages"]) == 2
+
+
+# ---- rows, quick replies and the cart's buttons -----------------------------------------------
+
+
+def set_qty(server: Server, token: str, qty: int) -> None:
+    r = httpx2.patch(f"{server.url}/api/cart/items/{DOSA}", json={"qty": qty}, headers=auth(token), timeout=30)
+    assert r.status_code == 200 and r.json()["items"][0]["qty"] == qty
+
+
+def test_options_and_quick_replies_are_events_and_come_back_after_a_reload(server: Server) -> None:
+    token = new_token(server)
+    server.llm(call(("search_restaurants", {"query": "dosa"})), say(f"Here is one:\n- {DOSA}"))
+    events = chat(server, token, "dosa options dikhao")
+    (option,) = of(events, "options")[0]["options"]
+    assert (option["dish_id"], option["veg_type"], option["number"]) == (DOSA, "veg", 1)
+    assert option["line"] in reply_text(events).splitlines()  # the text is whole without the event
+    names = [name for name, _ in events]
+    assert names.index("options") < names.index("token")
+    last = saved(server, token, conversation_of(events))["messages"][-1]
+    assert last["options"] == [option] and last["preview"] is None and last["confirm_total"] is None
+    assert last["quick"] == (of(events, "quick")[0]["quick"] if of(events, "quick") else [])
+
+
+def test_a_preview_keeps_its_shape_and_has_quick_replies(server: Server) -> None:
+    token = new_token(server)
+    server.llm(*order_steps())
+    events = chat(server, token, "one mysore masala dosa please")
+    assert of(events, "quick")[0]["quick"][0] == {"label": "Make it 2", "message": "Make it 2"}
+    assert reply_text(events) == "I picked the dosa.\n\nReady to order?"
+    last = saved(server, token, conversation_of(events))["messages"][-1]
+    assert last["preview"] == of(events, "preview")[0] and set(last["preview"]) == {"preview", "notes"}
+    assert last["preview"]["preview"]["items"][0]["veg_type"] == "veg"
+    assert last["quick"] == of(events, "quick")[0]["quick"]
+
+
+def test_the_carts_buttons_then_yes_never_places_the_old_order(server: Server) -> None:
+    token = new_token(server)
+    cid = previewed(server, token)
+    set_qty(server, token, 2)
+    server.llm()  # a model call would fail
+    events = chat(server, token, "yes", cid)
+    assert orders_of(token) == [] and of(events, "preview")[0]["preview"]["items"][0]["qty"] == 2
+    set_qty(server, token, 4)
+    updated = chat(server, token, "See updated order", cid)
+    assert orders_of(token) == [] and of(updated, "preview")[0]["preview"]["items"][0]["qty"] == 4
+    server.llm(call(("update_cart_item", {"dish_id": DOSA, "qty": 3})), call(("preview_order", {})), say("Done."))
+    chat(server, token, "make it 3", cid)
+    chat(server, token, "yes", cid)
+    (order,) = orders_of(token)
+    assert order.items[0]["qty"] == 3

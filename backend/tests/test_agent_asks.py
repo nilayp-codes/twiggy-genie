@@ -132,7 +132,7 @@ async def test_a_vague_wish_asks_one_question_without_the_model(text: str) -> No
     rig = Rig()  # no scripted steps: a model call would fail the test
     result = await rig.say(text)
     assert result.ended_by == "gate" and result.llm_calls == [] and result.tool_calls == []
-    assert result.text.count("?") == 1 and result.text.endswith("?") and rig.shop.names() == ["get_profile"]
+    assert result.text.count("?") == 1 and result.text.endswith("?") and rig.shop.names() == ["get_profile", "view_cart"]
 
 
 @pytest.mark.parametrize(
@@ -149,11 +149,14 @@ async def test_the_question_is_in_the_users_language() -> None:
     assert (await Rig().say("कुछ भी")).text == render.say("what_food", "hi")
 
 
-async def test_after_the_question_or_a_list_the_model_picks() -> None:
+async def test_the_question_is_not_asked_twice() -> None:
     rig = Rig()
-    await rig.say("surprise me")
+    question = await rig.say("surprise me")
+    answer = await rig.say("kuch bhi")  # asking again would loop: code picks (test_agent_web_parts.py)
+    assert answer.text != question.text and "Pav Bhaji" in answer.text
     rig.script(say("Picked something."))
-    assert (await rig.say("kuch bhi")).ended_by == "answer"  # asking again would loop
+    after_a_list = await rig.say("kuch bhi")  # "you pick one of these": the model's job, no second list
+    assert after_a_list.ended_by == "answer" and after_a_list.options == []
 
 
 # ---- 3. no usual yet, and the rest is still handled -------------------------------------------
@@ -165,7 +168,7 @@ async def test_no_past_orders_is_said_and_the_rest_goes_to_the_model() -> None:
     result = await rig.say("mera usual aur ek lassi")
     assert result.text.startswith(render.say("no_usual", "hinglish")) and "Pav Bhaji" in result.text
     assert "Koi usual nahi mila" not in result.text  # said once, by code
-    assert rig.shop.names()[1:3] == ["get_usual_orders", "search_restaurants"]
+    assert rig.shop.names()[2:4] == ["get_usual_orders", "search_restaurants"]
     assert "has no past orders" in rig.llm.calls[0]["messages"][0]["content"]
 
 

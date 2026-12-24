@@ -4,7 +4,7 @@ The route streams what this module sends; the task does not depend on anyone lis
 goes away, the turn still finishes, is saved and releases its busy marker.
 
 Order of events: conversation, tool_start/tool_end (live), cart (after a cart change), then, when the
-turn is over: order, preview, token..., done (or error). The reply is sent only after its grounding
+turn is over: order, preview, options, quick, token..., done (or error). The reply is sent only after its grounding
 check, so it is never streamed from the model: a sentence the check would cut must not reach the screen
 first. The conversation is free again BEFORE the last event, so the next message can follow it at once.
 """
@@ -211,11 +211,18 @@ async def _answer(turn: WebTurn, watcher: _Watcher, result: TurnResult, send: Se
     # With a preview card on screen, the item list in the text would show the same order twice.
     text = result.card_text if preview is not None and result.card_text is not None else result.text
     confirm = result.confirm_total
-    saved = await _save(turn, result, store.Reply(text=text, tools=watcher.trace, preview=preview, confirm_total=confirm))
+    reply = store.Reply(
+        text=text, tools=watcher.trace, preview=preview, confirm_total=confirm, options=result.options, quick=result.quick
+    )
+    saved = await _save(turn, result, reply)
     if preview is not None:
         send("preview", preview)  # saved and sent in the same shape
     if confirm is not None:
         send("confirm", {"total": confirm})  # the second question above Rs 2,000 gets its own buttons
+    # Both are extra to the text: a client that ignores them still shows the whole reply.
+    for name, rows in (("options", result.options), ("quick", result.quick)):
+        if rows:
+            send(name, {name: [row.model_dump(mode="json") for row in rows]})
     for piece in chunks(text):
         send("token", {"text": piece})
     if not saved:

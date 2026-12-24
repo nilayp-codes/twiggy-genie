@@ -367,7 +367,7 @@ async def test_after_a_choice_the_models_reason_is_dropped_and_the_preview_confi
     result = await rig.say("3rd wala")
     assert len(rig.llm.calls) == 2 and result.ended_by == "answer"
     assert result.text.startswith("Order preview from")
-    assert result.card_text == 'Yeh order place kar doon? Confirm karne ke liye "haan" likhiye, ya bataiye kya badalna hai.'
+    assert result.card_text == "Order kar doon?"
     last = rig.state.messages[-1]
     assert last["role"] == "assistant" and "preview" in last["content"]
 

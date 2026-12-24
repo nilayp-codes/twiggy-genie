@@ -20,9 +20,9 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, Literal, Protocol
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
-from app.agent import blocked, gate, grounding, history, listing, reading, render, script, usual
+from app.agent import blocked, gate, grounding, history, listing, quick, reading, render, script, usual
 from app.agent.budget import BudgetExceeded
 from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
 from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
@@ -31,7 +31,7 @@ from app.agent.prompts import build_system_prompt
 from app.agent.state import ConversationState, Limits, PendingCancel, PendingPreview, PendingUsual
 from app.agent.tools import CART_CHANGING, CART_RESULTS, WITHHELD, tools_for_model
 from app.clock import utcnow
-from app.schemas import OrderView, PreviewResult, ProfileView, UsualOrder, UsualOrdersResult
+from app.schemas import OptionView, OrderView, PreviewResult, ProfileView, QuickReply, UsualOrder, UsualOrdersResult
 
 EndedBy = Literal["answer", "gate", "step_limit", "budget", "llm_down"]
 REFRESH_CODES = frozenset({"CONFIRMATION_EXPIRED", "CART_CHANGED", "CONFIRMATION_INVALID"})
@@ -91,6 +91,9 @@ class TurnResult(BaseModel):
     # `text` without the rendered preview block, for a screen that draws the preview as its own card.
     card_text: str | None = None  # None when this turn opened no preview
     confirm_total: int | None = None  # the amount the second "yes" is being asked for (above Rs 2,000)
+    # For a screen with rows and buttons. `text` says the same without them.
+    options: list[OptionView] = Field(default_factory=list)
+    quick: list[QuickReply] = Field(default_factory=list)
 
 
 @dataclass
@@ -102,7 +105,6 @@ class _Turn:
     tool_calls: list[ToolRecord] = field(default_factory=list)
     searched: bool = False  # a search_restaurants call already ran in this turn (see _remember_limits)
     preview_text: str | None = None  # the rendered preview + question, to append to the final text
-    preview_question: str = ""  # the question on its own (see TurnResult.card_text)
     cancel_text: str | None = None
     placed_order_id: str | None = None
     cancelled_order_id: str | None = None
@@ -123,6 +125,9 @@ class _Turn:
     no_usual: bool = False  # the message named a usual and there is no past order
     acted: bool = False  # a cart or order tool succeeded, so the reply may say what was done
     dessert_ok: bool = False  # something sweet was asked for, now or just before
+    surprise: bool = False  # "surprise me", "kuch bhi": three options to choose from, not one
+    tracked: list[dict[str, Any]] = field(default_factory=list)  # orders read with track_order
+    listed: list[str] = field(default_factory=list)  # the dishes offered as option lines, in order
 
 
 def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
@@ -131,7 +136,7 @@ def _read_message(emit: Emit, text: str, kept: reading.Lang) -> _Turn:
     return _Turn(
         emit=emit, said=text.lower(), lang=own or kept, language_note=reading.language_note(own or kept), show_only=reading.is_show_only(text),
         choice=reading.is_choice(text), allergens_asked=reading.asks_allergens(text), details_asked=reading.asks_details(text),
-        wants_order=reading.wants_order(text),
+        wants_order=reading.wants_order(text), surprise=reading.is_vague(text),
     )  # fmt: skip
 
 
@@ -176,7 +181,9 @@ class Genie:
         ctx = _read_message(emit, user_text, st.lang)
         st.lang = ctx.lang
         await self._refresh_profile(st)
+        await self._refresh_cart(st)
         decision = gate.decide(st, user_text, self._now())
+        ctx.surprise = ctx.surprise and not listing.DISH_ID.search(_last_said(st))  # after a list it means "you pick"
         if decision.drop_pending:
             st.forget_open_questions()
         ended: EndedBy
@@ -185,6 +192,10 @@ class Genie:
             st.pending_usual = None  # an offer of past orders is answered by the next message or not at all
             if job is not None:
                 text, ended = await self._usual_turn(st, ctx, job, user_text), "gate"
+            elif decision.kind == "model" and reading.asks_updated_order(user_text):
+                text, ended = await self._updated_order(st, ctx, user_text), "gate"
+            elif decision.kind == "model" and _was_asked_what(st) and ctx.surprise and (picks := await self._surprise(st, ctx, user_text)):
+                text, ended = picks, "gate"
             elif decision.kind == "model" and _is_vague(st, decision, user_text):
                 text, ended = _ask_what(st, ctx, user_text), "gate"
             elif decision.kind == "model":
@@ -197,7 +208,10 @@ class Genie:
         except (LLMUnavailable, LLMRequestError) as exc:
             logger.warning("turn ended, no model: %s", exc)
             text, ended = self._close_turn(st, ctx, render.BUSY_TEXT), "llm_down"
-        card_text = listing.hide_ids(text.replace(ctx.preview_text, ctx.preview_question), st) if ctx.preview_text else None
+        # The card has the order and its buttons, so the question above it is a short one.
+        short = render.say("short_question", ctx.lang)
+        card_text = listing.hide_ids(text.replace(ctx.preview_text, short), st) if ctx.preview_text else None
+        options = listing.option_views(text, ctx.listed, st)
         text = listing.hide_ids(text, st)  # ids stay in the history and the trace, never on screen
         await emit(TextOut(text=text))
         await emit(self._done(ended, ctx))
@@ -205,6 +219,7 @@ class Genie:
             state=st, text=text, ended_by=ended, llm_calls=ctx.llm_calls, tool_calls=ctx.tool_calls,
             placed_order_id=ctx.placed_order_id, cancelled_order_id=ctx.cancelled_order_id, card_text=card_text,
             confirm_total=st.pending_preview.total if st.pending_preview and st.high_value_asked else None,
+            options=options, quick=_quick_replies(st, ctx, options),
         )  # fmt: skip
 
     # ---- the model's turn -------------------------------------------------------------------
@@ -276,13 +291,15 @@ class Genie:
         if not res.ok:
             return res.text
         ctx.acted = ctx.acted or name in CART_CHANGING or name == "track_order"
+        if name == "track_order":
+            ctx.tracked.append(res.data)
         if name in ("search_restaurants", "get_menu"):
             return self._after_search(st, ctx, name, args, res.data)
         _remember(st, res.data)
         ctx.read_back |= {str(i["dish_id"]) for i in res.data.get("items", [])}
         if name in CART_RESULTS:
-            st.cart_items = int(res.data.get("item_count", 0))
-            st.cart_ids = [str(i["dish_id"]) for i in res.data.get("items", [])]
+            st.set_cart(res.data)
+            st.cart_edited = False  # the model reads this result
         if name in CART_CHANGING:
             _forget_preview(st, ctx)  # any cart change voids the shown preview (D-23)
         if name == "preview_order":
@@ -324,13 +341,13 @@ class Genie:
         st.pending_preview = PendingPreview(
             confirmation_id=pv.confirmation_id, total=pv.total, eta_min=pv.eta_min,
             needs_high_value=pv.needs_high_value_confirmation, expires_at=pv.expires_at, shown_turn=st.turn,
+            lines={i.dish_id: i.qty for i in pv.items},
         )  # fmt: skip
         st.high_value_asked = False
         st.pending_cancel = None  # one open question at a time
         ctx.cancel_text = None
         ctx.budget_on_card = any("budget" in n for n in [*notes, *pv.warnings])
-        ctx.preview_question = render.preview_question(pv, ctx.lang)
-        ctx.preview_text = f"{render.render_preview(pv, notes)}\n\n{ctx.preview_question}"
+        ctx.preview_text = f"{render.render_preview(pv, notes)}\n\n{render.preview_question(pv, ctx.lang)}"
         return notes
 
     async def _request_cancel(self, st: ConversationState, ctx: _Turn, args: dict[str, Any]) -> str:
@@ -366,7 +383,7 @@ class Genie:
             st.high_value_asked = True
             text = render.high_value_question(pending.total, ctx.lang)
         elif kind == "refresh_preview":
-            text = await self._refresh_preview(st, ctx, render.say("expired", ctx.lang))
+            text = await self._refresh_preview(st, ctx, render.say("stale" if gate.cart_moved(st) else "expired", ctx.lang))
         elif kind == "decline_order":
             st.forget_open_questions()
             st.limits = Limits()  # a declined order ends that request: its limits no longer apply
@@ -408,11 +425,33 @@ class Genie:
         res = await self._call(ctx, "preview_order", {})
         if not res.ok:
             st.forget_open_questions()
-            return render.render_error(res.data)
+            return render.say("cart_empty", ctx.lang) if res.data.get("code") == "CART_EMPTY" else render.render_error(res.data)
         pv = PreviewResult.model_validate(res.data)
         notes = self._show_preview(st, ctx, pv)
         await ctx.emit(PreviewShown(preview=_public_preview(pv), notes=notes))
         return f"{intro}\n\n{ctx.preview_text}"
+
+    async def _updated_order(self, st: ConversationState, ctx: _Turn, user_text: str) -> str:
+        """"See updated order": the cart as it is now, previewed without the model. It still needs its own yes."""
+        st.forget_open_questions()
+        text = await self._refresh_preview(st, ctx, render.say("updated", ctx.lang))
+        st.messages.append({"role": "user", "content": user_text})
+        st.messages.append({"role": "assistant", "content": text.replace(ctx.preview_text, PREVIEW_MARKER) if ctx.preview_text else text})
+        return text
+
+    async def _surprise(self, st: ConversationState, ctx: _Turn, user_text: str) -> str | None:
+        """"Surprise me" as the answer to "what do you feel like eating?": three of the best rated dishes,
+        without the model. None when the search gave nothing: the model then handles the message."""
+        res = await self._call(ctx, "search_restaurants", {"limit": 50})
+        if not res.ok:
+            return None
+        self._after_search(st, ctx, "search_restaurants", {}, res.data)
+        picks = listing.best_picks(st, ctx.searches[-1][0], listing.MAX_OPTIONS, [])
+        if not picks:
+            return None
+        st.messages.append({"role": "user", "content": user_text})
+        st.shown_ids = picks
+        return self._close_turn(st, ctx, "\n".join([render.say("surprise", ctx.lang), *(f"- {key}" for key in picks)]))
 
     async def _cancel(self, st: ConversationState, ctx: _Turn, cancel: PendingCancel) -> str:
         res = await self._call(ctx, "cancel_order", {"order_id": cancel.order_id})
@@ -486,6 +525,9 @@ class Genie:
         # In the history a marker, so the model knows the user was told and does not copy the sentence.
         parts = [f"[The system told the user: {line}]" for line in said] if for_history else said
         parts = [*parts, words.strip()] if words.strip() else [*parts]
+        wait = render.time_left(ctx.tracked[0], words, ctx.lang) if len(ctx.tracked) == 1 else None
+        if wait and not for_history:
+            parts.append(wait)
         if preview_asked:
             parts.append(PREVIEW_MARKER if for_history else str(ctx.preview_text))
         if cancel_asked:
@@ -498,7 +540,10 @@ class Genie:
         text = _COPIED_MARKER.sub("", text).strip()
         if preview_asked and ctx.choice:
             return ""  # the user chose the dish: the preview confirms it, without an invented reason
+        if ctx.surprise and not code_asks and not ctx.acted:
+            text = listing.fill_up(text, st, ctx.searches)
         text, listed = listing.format_options(text, st, allergens_asked=ctx.allergens_asked, details=ctx.details_asked)
+        ctx.listed = listed
         if preview_asked and ctx.budget_on_card:
             text = grounding.drop_sentences(text, BUDGET_TALK)
         if code_asks:
@@ -576,6 +621,18 @@ class Genie:
             st.forget_open_questions()
         st.profile = new
 
+    async def _refresh_cart(self, st: ConversationState) -> None:
+        """Read the cart at the start of EVERY turn: its buttons change it outside the chat. A failed read
+        keeps what is known; place_order checks the cart again anyway."""
+        res = await self._tools.call_tool("view_cart", {})
+        if not res.ok:
+            return
+        known = st.cart_lines
+        st.set_cart(res.data)
+        if st.cart_lines != known:
+            st.cart_edited = True  # until a cart tool shows the model the new one
+            _remember(st, res.data)
+
     @staticmethod
     def _done(ended: EndedBy, ctx: _Turn) -> Done:
         calls = ctx.llm_calls
@@ -609,13 +666,32 @@ def _recent_user_messages(st: ConversationState) -> list[str]:
     return [t for t in said if not t.startswith(grounding.NOTE_HEAD)][-3:]
 
 
+def _last_said(st: ConversationState) -> str:
+    return next((str(m["content"]) for m in reversed(st.messages) if m["role"] == "assistant" and m.get("content")), "")
+
+
 def _is_vague(st: ConversationState, decision: gate.Decision, text: str) -> bool:
     """A wish with nothing to search on, at a point where there is nothing to choose from: after a
     list or a question, "kuch bhi" means "you pick" and goes to the model."""
     if decision.drop_pending or not reading.is_vague(text):
         return False
-    said = next((str(m["content"]) for m in reversed(st.messages) if m["role"] == "assistant" and m.get("content")), "")
+    said = _last_said(st)
     return not ("?" in said or listing.DISH_ID.search(said))
+
+
+def _was_asked_what(st: ConversationState) -> bool:
+    """Was the last thing said code's own question "what do you feel like eating?"?"""
+    langs: tuple[reading.Lang, ...] = ("en", "hinglish", "hi")
+    return _last_said(st) in {render.say("what_food", lang) for lang in langs}
+
+
+def _quick_replies(st: ConversationState, ctx: _Turn, options: list[OptionView]) -> list[QuickReply]:
+    """After a preview that waits for a yes, or after options. Nothing after any other reply."""
+    pv = st.pending_preview
+    if pv is not None:
+        return quick.after_preview(st) if pv.shown_turn == st.turn else []
+    listed = [o.dish_id for o in options]
+    return quick.after_options(st, listed, listing.pool_of(listed, ctx.searches)[0]) if listed else []
 
 
 def _ask_what(st: ConversationState, ctx: _Turn, user_text: str) -> str:
@@ -633,6 +709,8 @@ def _code_lines(st: ConversationState, ctx: _Turn, model_text: str) -> tuple[lis
     if ctx.no_usual:
         said.append(render.say("no_usual", ctx.lang))
         model_text = grounding.drop_sentences(model_text, _PAST_TALK)
+    if ctx.preview_text and reading.skips_confirmation(ctx.said):
+        said.append(render.say("always_ask", ctx.lang))
     stopped = blocked.asked(ctx.said, st.profile, ctx.refused)
     if stopped:
         said.append(blocked.line(stopped, ctx.lang))
@@ -684,8 +762,8 @@ def _forget_preview(st: ConversationState, ctx: _Turn) -> None:
 def _order_done(st: ConversationState) -> None:
     st.forget_open_questions()
     st.limits = Limits()  # the order is done: its limits no longer apply (D-23)
-    st.cart_items = 0
-    st.cart_ids = []
+    st.set_cart({})
+    st.cart_edited = False
 
 
 def _public_preview(pv: PreviewResult) -> dict[str, Any]:

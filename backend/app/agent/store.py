@@ -4,7 +4,7 @@ Every function is one transaction. Another user's conversation id looks exactly 
 """
 
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -16,7 +16,7 @@ from app.agent.state import ConversationState
 from app.clock import as_utc, utcnow
 from app.errors import DomainError, ErrorCode
 from app.models import Conversation, Message
-from app.schemas import ConversationDetail, ConversationSummary, MessageView, ToolTrace
+from app.schemas import ConversationDetail, ConversationSummary, MessageView, OptionView, QuickReply, ToolTrace
 
 BUSY_STALE = timedelta(minutes=3)  # a marker older than this belonged to a server that died
 TITLE_CHARS = 80
@@ -38,10 +38,17 @@ class Reply:
     tools: list[ToolTrace]
     preview: dict[str, Any] | None = None
     confirm_total: int | None = None  # the second question above Rs 2,000 was asked
+    options: list[OptionView] = field(default_factory=list)
+    quick: list[QuickReply] = field(default_factory=list)
 
     def card(self) -> dict[str, Any] | None:
-        """What the `preview` column holds: the preview card, or the amount the buttons confirm."""
-        return {"confirm_total": self.confirm_total} if self.confirm_total is not None else self.preview
+        """What the `preview` column holds: the preview card or the amount the buttons confirm, and the
+        options and quick replies. One JSON column, because the live database has no migrations."""
+        card: dict[str, Any] = {"confirm_total": self.confirm_total} if self.confirm_total is not None else dict(self.preview or {})
+        for name, rows in (("options", self.options), ("quick", self.quick)):
+            if rows:
+                card[name] = [row.model_dump(mode="json") for row in rows]
+        return card or None
 
 
 def _not_found() -> DomainError:
@@ -166,8 +173,10 @@ def get_conversation(db: Session, user_id: str, conversation_id: str) -> Convers
 
 
 def _message_view(m: Message) -> MessageView:
-    confirm = (m.preview or {}).get("confirm_total")
+    card = dict(m.preview or {})
+    extras = {name: card.pop(name, []) for name in ("options", "quick")}
+    confirm = card.pop("confirm_total", None)
     return MessageView(
-        id=m.id, role=m.role, text=m.text, preview=None if confirm else m.preview, confirm_total=confirm,
+        id=m.id, role=m.role, text=m.text, preview=card or None, confirm_total=confirm, **extras,
         created_at=as_utc(m.created_at), tools=[ToolTrace.model_validate(t) for t in m.tools],
     )  # fmt: skip

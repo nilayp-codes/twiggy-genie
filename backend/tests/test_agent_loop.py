@@ -155,7 +155,7 @@ async def test_no_declines_and_a_later_yes_places_nothing() -> None:
 async def test_yes_with_no_preview_never_places() -> None:
     rig = Rig(say("What should I order?"))
     result = await rig.say("yes")
-    assert result.ended_by == "answer" and rig.shop.calls == [("get_profile", {})]
+    assert result.ended_by == "answer" and rig.shop.names() == ["get_profile", "view_cart"]
 
 
 async def test_a_preview_cannot_be_confirmed_in_the_turn_it_was_made() -> None:
