@@ -15,7 +15,7 @@ import json
 import subprocess
 import sys
 from dataclasses import asdict
-from datetime import date
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -34,6 +34,7 @@ from evals.records import Case
 BACKEND = Path(__file__).resolve().parents[1]
 REPORTS = BACKEND / "evals" / "reports"
 EVAL_LOG = BACKEND.parent / "docs" / "EVAL_LOG.md"
+NAMED_CASES = 10  # how many case ids a report's file name spells out
 AVG_TURNS = 2.6  # measured in the first runs: most cases take 2-3 user turns
 
 
@@ -56,6 +57,26 @@ def require_local(base_url: str, database_url: str) -> None:
 
 def slug(model: str) -> str:
     return model.split("/")[-1].replace(".", "-")
+
+
+def report_name(args: argparse.Namespace, sha: str, case_ids: list[str], now: datetime) -> str:
+    """A name no other run has: the time and the cases are in it. A long list of cases is cut short; the
+    time still tells the runs apart."""
+    shown = "-".join(case_ids[:NAMED_CASES]) + (f"-and{len(case_ids) - NAMED_CASES}more" if len(case_ids) > NAMED_CASES else "")
+    parts = [f"{now:%Y-%m-%d_%H%M%S}", sha.split()[0], slug(args.model), args.set, shown, args.tag]
+    return "_".join(p for p in parts if p)
+
+
+def report_path(args: argparse.Namespace, sha: str, case_ids: list[str], now: datetime, folder: Path) -> Path:
+    """Where this run is saved. --resume carries on the newest report of the same code, model and cases."""
+    name = report_name(args, sha, case_ids, now)
+    same_run = name.split("_", 2)[2]  # everything after the date and the time
+    if args.resume and (old := sorted(folder.glob(f"????-??-??_??????_{same_run}.json"))):
+        return old[-1]
+    path = folder / f"{name}.json"
+    if path.exists():  # two runs in one second
+        raise SystemExit(f"{path.name} already exists; run again.")
+    return path
 
 
 def load_results(path: Path) -> list[report.CaseResult]:
@@ -112,7 +133,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument("--limit", type=int, default=None, help="only the first N cases of the set")
     ap.add_argument("--only", default="", help="comma-separated case ids, e.g. I1,I34,T3")
     ap.add_argument("--per-template", action="store_true", help="only the first case of each template (13 intents)")
-    ap.add_argument("--resume", action="store_true", help="skip cases already in this run's report file")
+    ap.add_argument("--resume", action="store_true", help="carry on the newest report of the same code, model and cases")
     ap.add_argument("--base-url", default="http://127.0.0.1:8000")
     ap.add_argument("--max-spend", type=float, default=1.20, help="stop before project spend would pass this many dollars")
     ap.add_argument("--no-log", action="store_true", help="do not add a row to docs/EVAL_LOG.md")
@@ -124,10 +145,10 @@ def main(argv: list[str] | None = None) -> None:
     httpx2.get(f"{args.base_url.rstrip('/')}/health", timeout=20).raise_for_status()  # fail early if the server is not up
     only = [x.strip() for x in args.only.split(",") if x.strip()]
     cases = select(args.set, args.limit, per_template=args.per_template, only=only)
-    meta = {"model": args.model, "prompt_version": PROMPT_VERSION, "git_sha": git_sha(), "date": date.today().isoformat(), "set": args.set}
-    name = "_".join(p for p in [meta["date"], meta["git_sha"].split()[0], slug(args.model), args.set, str(args.limit or ""), "pertemplate" if args.per_template else "", "only" if only else "", args.tag] if p)
+    now = datetime.now()
+    meta = {"model": args.model, "prompt_version": PROMPT_VERSION, "git_sha": git_sha(), "date": now.date().isoformat(), "set": args.set}
     REPORTS.mkdir(exist_ok=True)
-    path = REPORTS / f"{name}.json"
+    path = report_path(args, meta["git_sha"], [c.id for c in cases], now, REPORTS)
     results = asyncio.run(run_all(args, cases, meta, path))
     finish(args, meta, results, path)
 

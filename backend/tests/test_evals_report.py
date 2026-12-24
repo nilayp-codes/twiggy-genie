@@ -1,11 +1,15 @@
 """The eval report: numbers, per-template table, markdown, and the EVAL_LOG row."""
 
+import argparse
+from datetime import datetime
+from pathlib import Path
+
 import pytest
 
 from evals import report
 from evals.records import Conversation
 from evals.report import CaseResult, percentile
-from evals.run import require_local, slug
+from evals.run import report_path, require_local, slug
 from tests.test_evals_scorer import case, conv, order, turn
 
 
@@ -104,3 +108,34 @@ def test_the_runner_refuses_anything_but_local_sqlite() -> None:
 
 def test_model_slug() -> None:
     assert slug("openrouter/google/gemini-3.5-flash-lite") == "gemini-3-5-flash-lite"
+
+
+def _args(**changes: object) -> argparse.Namespace:
+    return argparse.Namespace(**{"model": "gemini/gemini-3.5-flash-lite", "set": "traps", "tag": "", "resume": False, **changes})
+
+
+def test_two_runs_never_share_a_report_file(tmp_path: Path) -> None:
+    at = datetime(2026, 12, 24, 15, 4, 5)
+    first = report_path(_args(), "abc1234 + uncommitted edits", ["T8", "T9"], at, tmp_path)
+    assert first.name == "2026-12-24_150405_abc1234_gemini-3-5-flash-lite_traps_T8-T9.json"
+    others = [
+        report_path(_args(), "abc1234", ["T8", "T9"], at.replace(second=6), tmp_path),
+        report_path(_args(), "abc1234", ["T1"], at, tmp_path),
+    ]
+    assert len({first, *others}) == 3
+    first.write_text("{}", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        report_path(_args(), "abc1234", ["T8", "T9"], at, tmp_path)
+
+
+def test_resume_finds_the_newest_report_of_the_same_cases(tmp_path: Path) -> None:
+    at = datetime(2026, 12, 24, 15, 0, 0)
+    for hour, cases in [(9, ["T8"]), (11, ["T8"]), (12, ["T8", "T9"])]:
+        report_path(_args(), "abc", cases, at.replace(hour=hour), tmp_path).write_text("{}", encoding="utf-8")
+    assert report_path(_args(resume=True), "abc", ["T8"], at, tmp_path).name.startswith("2026-12-24_110000_")
+    assert report_path(_args(resume=True), "abc", ["T3"], at, tmp_path).name.startswith("2026-12-24_150000_")
+
+
+def test_a_long_run_has_a_short_name(tmp_path: Path) -> None:
+    name = report_path(_args(set="all"), "abc", [f"I{n}" for n in range(1, 51)], datetime(2026, 12, 24), tmp_path).name
+    assert "I1-I2-" in name and "and40more" in name and len(name) < 120
