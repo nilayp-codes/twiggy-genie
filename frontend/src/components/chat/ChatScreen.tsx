@@ -49,7 +49,7 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
   const { state, opening } = chat;
   const openingSlow = useSlow(opening);
   const busy = state.phase !== "idle" || opening;
-  const { box, pin } = useStickToBottom();
+  const { box, pin } = useStickToBottom(state.items.length > 0);
   const submit = (text: string) => {
     pin();
     void chat.submit(text);

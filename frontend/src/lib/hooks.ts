@@ -1,7 +1,7 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 
 import { cartChanges, NO_CHANGES, type CartChanges } from "./cartChanges";
 import { getToken } from "./session";
@@ -62,11 +62,20 @@ const NEAR_BOTTOM_PX = 80;
 /**
  * Keeps a scrolling box at its newest end while its content grows (streamed text, a card that loads
  * after a reload), unless the reader has scrolled up. `box` goes on the scroller, whose first child
- * holds the content.
+ * holds the content. With `follow` false (an empty chat) it shows the top instead: the greeting and
+ * the past order must not start off screen on a phone.
  */
-export function useStickToBottom() {
+export function useStickToBottom(follow = true) {
   const box = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
+  const following = useRef(follow);
+
+  // A layout effect, so that it is settled before the size observer below runs.
+  useLayoutEffect(() => {
+    following.current = follow;
+    pinned.current = true;
+    if (!follow && box.current) box.current.scrollTop = 0;
+  }, [follow]);
 
   useEffect(() => {
     const el = box.current;
@@ -91,7 +100,7 @@ export function useStickToBottom() {
       if ((event.target as Element).closest("summary")) pinned.current = false;
     };
     const observer = new ResizeObserver(() => {
-      if (pinned.current) el.scrollTop = el.scrollHeight;
+      if (pinned.current && following.current) el.scrollTop = el.scrollHeight;
     });
     observer.observe(el.firstElementChild);
     el.addEventListener("scroll", onScroll, { passive: true });
