@@ -115,6 +115,16 @@ export function traceHeadline(steps: Step[]): string {
   return `${steps.length} ${steps.length === 1 ? "step" : "steps"} · ${duration(total)}`;
 }
 
+/** "24 Dec, 7:42 pm", in the reader's own time zone. */
+export function orderDate(iso: string): string {
+  return new Date(iso).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+}
+
+/** A message that sends the reader to their orders ("Check your cart and orders before ..."). */
+export function mentionsOrders(text: string): boolean {
+  return /\b(your orders|cart and orders)\b/i.test(text);
+}
+
 export function rupees(amount: number): string {
   return `₹${amount.toLocaleString("en-IN")}`;
 }

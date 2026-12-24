@@ -45,6 +45,19 @@ export type Order = {
   delivery_address: string;
 };
 
+/** A past order as something to order again: today's prices, and the chat message that orders it. */
+export type UsualOrder = {
+  restaurant_name: string;
+  items: CartItem[];
+  total: number;
+  message: string;
+};
+
+export type UsualCard = { kind: "usual" | "again"; order: UsualOrder };
+
+/** An order in the list of past orders (GET /api/orders). */
+export type PastOrder = Order & { placed_at: string; reorder_message: string };
+
 export type ToolTrace = {
   name: string;
   args: Record<string, unknown>;

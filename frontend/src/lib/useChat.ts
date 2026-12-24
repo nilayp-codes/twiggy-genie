@@ -6,8 +6,9 @@ import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 
 import { api, send } from "./api";
 import { emptyChat, reducer } from "./chatState";
+import { takeHandOff } from "./handoff";
 import { recover, runTurn, type TurnDeps } from "./turn";
-import type { Cart, Conversation, ConversationSummary, Order, Profile } from "./types";
+import type { Cart, Conversation, ConversationSummary, Order, Profile, UsualCard } from "./types";
 
 function setAddressBar(conversationId: string | null): void {
   window.history.replaceState(null, "", conversationId ? `/chat?c=${encodeURIComponent(conversationId)}` : "/chat");
@@ -18,6 +19,7 @@ function useAccountData(ready: boolean) {
   const [cart, setCart] = useState<Cart | null>(null);
   const [profile, setProfile] = useState<Profile | null>(null);
   const [conversations, setConversations] = useState<ConversationSummary[] | null>(null); // null: not read yet
+  const [usual, setUsual] = useState<UsualCard | null | undefined>(undefined); // undefined: not read yet
   // Only shown while there is nothing to show: after one good read, the last answer stays on screen.
   const [failed, setFailed] = useState({ cart: false, chats: false });
 
@@ -30,6 +32,11 @@ function useAccountData(ready: boolean) {
       .catch(() => setFailed((f) => ({ ...f, chats: true })));
   }, []);
 
+  // Read when an empty chat is shown: an order placed since the last one changes it.
+  const reloadUsual = useCallback(() => {
+    api<{ card: UsualCard | null }>("/api/orders/usual").then((r) => setUsual(r.card)).catch(() => setUsual(null));
+  }, []);
+
   useEffect(() => {
     if (!ready) return;
     api<Profile>("/api/profile").then(setProfile).catch(() => undefined);
@@ -37,14 +44,14 @@ function useAccountData(ready: boolean) {
     reloadList();
   }, [ready, reloadCart, reloadList]);
 
-  return { cart, setCart, profile, conversations, failed, reloadCart, reloadList };
+  return { cart, setCart, profile, conversations, usual, failed, reloadCart, reloadList, reloadUsual };
 }
 
 export function useChat(ready: boolean) {
   const [state, dispatch] = useReducer(reducer, emptyChat);
   const [draft, setDraft] = useState("");
   const [opening, setOpening] = useState(false);
-  const { cart, setCart, profile, conversations, failed, reloadCart, reloadList } = useAccountData(ready);
+  const { cart, setCart, profile, conversations, usual, failed, reloadCart, reloadList, reloadUsual } = useAccountData(ready);
   // Each conversation shown gets a number. Anything still arriving for an older one is ignored.
   const view = useRef({ id: 0, abort: new AbortController() });
   const sending = useRef(-1); // the view a message is being sent from: a double Enter sends once
@@ -77,7 +84,10 @@ export function useChat(ready: boolean) {
     setDraft("");
     setAddressBar(conversationId);
     reloadCart();
-    if (!conversationId) return setOpening(false);
+    if (!conversationId) {
+      reloadUsual();
+      return setOpening(false);
+    }
     setOpening(true);
     try {
       const conversation = await turn.load(conversationId);
@@ -88,29 +98,38 @@ export function useChat(ready: boolean) {
     } finally {
       if (turn.alive()) setOpening(false);
     }
-  }, [deps, reloadCart, reloadList]);
+  }, [deps, reloadCart, reloadList, reloadUsual]);
 
-  // On load, restore the chat named in the address bar. Deferred by a tick: opening sets state, and a
-  // cancelled effect (React's development double run) must not open it twice.
+  /** Runs one turn. The caller has checked that the chat is free. */
+  const post = useCallback(async (message: string, userMessagesBefore: number, conversationId: string | null) => {
+    const current = view.current.id;
+    sending.current = current;
+    setDraft("");
+    await runTurn({ message, userMessagesBefore }, conversationId, deps()).finally(() => (sending.current = -1));
+    reloadList();
+  }, [deps, reloadList]);
+
+  // On load, restore the chat named in the address bar, or send a message handed over by another page
+  // in a new chat. Deferred by a tick: opening sets state, and a cancelled effect (React's development
+  // double run) must not open it twice.
   useEffect(() => {
     if (!ready) return;
-    const timer = setTimeout(() => void open(new URLSearchParams(window.location.search).get("c")), 0);
+    const timer = setTimeout(() => {
+      const handed = takeHandOff();
+      void open(handed ? null : new URLSearchParams(window.location.search).get("c"));
+      if (handed) void post(handed, 0, null);
+    }, 0);
     return () => clearTimeout(timer);
-  }, [ready, open]);
+  }, [ready, open, post]);
 
   const submit = useCallback(async (text: string) => {
     const message = text.trim();
-    const current = view.current.id;
-    if (!message || state.phase !== "idle" || opening || sending.current === current) return;
-    sending.current = current;
-    setDraft("");
-    const userMessagesBefore = state.items.filter((i) => i.kind === "user").length;
-    await runTurn({ message, userMessagesBefore }, state.conversationId, deps()).finally(() => (sending.current = -1));
-    reloadList();
-  }, [state, opening, deps, reloadList]);
+    if (!message || state.phase !== "idle" || opening || sending.current === view.current.id) return;
+    await post(message, state.items.filter((i) => i.kind === "user").length, state.conversationId);
+  }, [state, opening, post]);
 
   /** An order card read a status from the server: the reducer adds a line if it changed. */
   const noteOrder = useCallback((order: Order) => dispatch({ type: "orderStatus", order }), []);
 
-  return { state, cart, profile, conversations, failed, draft, setDraft, opening, open, submit, noteOrder };
+  return { state, cart, profile, conversations, usual, failed, draft, setDraft, opening, open, submit, noteOrder };
 }

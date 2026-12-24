@@ -11,6 +11,7 @@ import { Composer } from "@/components/chat/Composer";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { EmptyChat } from "@/components/chat/EmptyChat";
 import { MessageList } from "@/components/chat/MessageList";
+import { OrdersLink } from "@/components/chat/OrdersLink";
 import { BagIcon, ChatsIcon, CrossIcon } from "@/components/icons";
 import { Modal } from "@/components/Modal";
 import { useCartChanges, useSignedIn, useSlow, useStickToBottom } from "@/lib/hooks";
@@ -62,7 +63,7 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
         <div className="mx-auto max-w-2xl">
           {opening && <p role="status" className="text-muted">{openingSlow ? "Waking up the kitchen…" : "Opening the chat…"}</p>}
           {!opening && state.items.length === 0 && (
-            <EmptyChat profile={chat.profile} onPick={(text) => { box.current?.focus(); submit(text); }} />
+            <EmptyChat profile={chat.profile} usual={chat.usual} onPick={(text) => { box.current?.focus(); submit(text); }} />
           )}
           <MessageList state={state} cart={chat.cart} onYes={() => submit("yes")} onPick={submit} onChange={() => input.current?.focus()}
             onOrderStatus={chat.noteOrder} />
@@ -70,7 +71,12 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
       </div>
       <div className="px-3 pt-1 pb-2 sm:px-6">
         <div className="mx-auto max-w-2xl">
-          {state.notice && <p role="alert" className="notice mb-2">{onScreen(state.notice)}</p>}
+          {state.notice && (
+            <div className="notice mb-2">
+              <p role="alert">{onScreen(state.notice)}</p>
+              <OrdersLink text={state.notice} />
+            </div>
+          )}
           <Composer value={chat.draft} onChange={chat.setDraft} onSend={() => submit(chat.draft)}
             busy={busy} profile={chat.profile} inputRef={input} />
         </div>
