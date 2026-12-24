@@ -3,7 +3,7 @@
 import { Reply, type ReplyActions } from "@/components/chat/Reply";
 import { Dots } from "@/components/chat/Trace";
 import { CheckIcon } from "@/components/icons";
-import { isOpenPreview, type ChatState, type UpdateItem } from "@/lib/chatState";
+import { isOpenConfirm, isOpenPreview, type ChatState, type UpdateItem } from "@/lib/chatState";
 import { useSlow } from "@/lib/hooks";
 import { hasOptions, onScreen } from "@/lib/reply";
 import type { Cart } from "@/lib/types";
@@ -39,6 +39,7 @@ export function MessageList({ state, cart, ...actions }: ReplyActions & { state:
           </p>
         ) : (
           <Reply key={item.key} item={item} waking={waking} open={isOpenPreview(state, item.key, cart)}
+            confirming={isOpenConfirm(state, item.key, cart)}
             pickable={item.key === newestList && state.phase === "idle"} {...actions} />
         ),
       )}

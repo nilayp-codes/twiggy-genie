@@ -5,7 +5,7 @@
 
 import { useRef } from "react";
 
-import { PreviewCard } from "@/components/chat/Cards";
+import { ConfirmButtons, PreviewCard } from "@/components/chat/Cards";
 import { OrderCard } from "@/components/chat/OrderCard";
 import { OrdersLink } from "@/components/chat/OrdersLink";
 import { Prose } from "@/components/chat/Prose";
@@ -21,6 +21,7 @@ import { statusLine } from "@/lib/words";
 export type ReplyActions = {
   onYes: () => void;
   onChange: () => void;
+  onNo: () => void; // "No, change it" on the second question
   onPick: (text: string) => void;
   onOrderStatus: (order: Order) => void;
 };
@@ -28,6 +29,7 @@ export type ReplyActions = {
 type Props = ReplyActions & {
   item: AssistantItem;
   open: boolean; // its preview can be answered
+  confirming: boolean; // its second question can be answered
   pickable: boolean; // its options can be tapped
   waking: boolean;
 };
@@ -46,7 +48,7 @@ function Waiting({ steps, waking }: { steps: Step[]; waking: boolean }) {
   );
 }
 
-export function Reply({ item, open, pickable, waking, onYes, onChange, onPick, onOrderStatus }: Props) {
+export function Reply({ item, open, confirming, pickable, waking, onYes, onChange, onNo, onPick, onOrderStatus }: Props) {
   const reduced = useReducedMotion();
   const live = new Map(item.orders.map((o) => [o.order_id, o]));
   const orderIds = [...new Set([...live.keys(), ...item.orderIds])];
@@ -56,6 +58,12 @@ export function Reply({ item, open, pickable, waking, onYes, onChange, onPick, o
   const shown = done ? blocks : reveal(blocks, chars);
   const typing = !done && shown.length > 0;
   const article = useRef<HTMLElement>(null);
+
+  // The buttons go away once pressed: focus stays on the reply instead of falling back to the page.
+  const answer = (send: () => void) => () => {
+    article.current?.focus();
+    send();
+  };
 
   const showAll = () => {
     article.current?.focus(); // the button is about to go: keep the keyboard's place
@@ -88,6 +96,9 @@ export function Reply({ item, open, pickable, waking, onYes, onChange, onPick, o
         {!done && (hasOrder || shown.length === 0) && <Waiting steps={steps} waking={waking} />}
         {item.preview && done && (
           <PreviewCard data={item.preview} open={open} fresh={item.fresh} onYes={onYes} onChange={onChange} />
+        )}
+        {confirming && done && item.confirmTotal !== null && (
+          <ConfirmButtons total={item.confirmTotal} fresh={item.fresh} onYes={answer(onYes)} onNo={answer(onNo)} />
         )}
         {item.problem && <p className="notice" role="alert">{onScreen(item.problem)}</p>}
         {done && <OrdersLink text={`${item.text}\n${item.problem ?? ""}`} />}

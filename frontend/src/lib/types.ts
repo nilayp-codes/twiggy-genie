@@ -43,6 +43,8 @@ export type Order = {
   total: number;
   eta_min: number;
   delivery_address: string;
+  minutes_left?: number | null; // real minutes until delivery, when the server read it; null once over
+  sim_speed?: number; // above 1 the demo's deliveries run faster than real time
 };
 
 /** A past order as something to order again: today's prices, and the chat message that orders it. */
@@ -72,6 +74,7 @@ export type Message = {
   text: string;
   tools: ToolTrace[];
   preview: PreviewCardData | null;
+  confirm_total?: number | null; // this reply asked for the second "yes" on this amount
 };
 
 export type ConversationSummary = {
@@ -81,7 +84,7 @@ export type ConversationSummary = {
   busy: boolean;
 };
 
-export type Conversation = ConversationSummary & { messages: Message[]; lang?: string };
+export type Conversation = ConversationSummary & { messages: Message[]; lang?: string; price_limit?: number | null };
 
 export type Profile = {
   email: string;

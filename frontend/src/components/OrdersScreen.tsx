@@ -8,8 +8,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
 import { AppHeader } from "@/components/AppHeader";
-import { ItemList, Totals } from "@/components/chat/Cards";
-import { TITLES, Tracker, useLiveOrder } from "@/components/chat/OrderCard";
+import { ItemList } from "@/components/chat/Cards";
+import { OrderTotals, TITLES, Tracker, useLiveOrder } from "@/components/chat/OrderCard";
 import { api } from "@/lib/api";
 import { isFinal } from "@/lib/followOrder";
 import { handOff } from "@/lib/handoff";
@@ -44,7 +44,7 @@ export function OrderRow({ order: first, onAgain }: { order: PastOrder; onAgain:
       <div className="mt-3">
         {!over && <Tracker status={order.status} />}
         <ItemList items={order.items} />
-        <Totals total={order.total} eta={over ? undefined : order.eta_min} address={order.delivery_address} />
+        <OrderTotals order={order} />
       </div>
       <button type="button" className="btn-secondary mt-3 w-full sm:w-auto" onClick={() => onAgain(first.reorder_message)}
         aria-label={`Order again from ${order.restaurant_name}, ${orderDate(first.placed_at)}`}>

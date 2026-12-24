@@ -34,10 +34,18 @@ const REASONS: Record<string, string> = {
   CONFIRMATION_USED: "it was already placed",
 };
 
-/** The model and some server text write "Rs 341"; on screen it is always "₹341". For display only:
+/** The model and some server text write "Rs 2310"; on screen it is always "₹2,310". For display only:
     nothing sent or stored changes. */
 export function inRupees(text: string): string {
-  return text.replace(/\bRs\.?[ \u00a0]*(?=\d)/gi, "₹");
+  return text.replace(/(?:\bRs\.?|₹)[ \u00a0]*(\d+(?:,\d+)*)/gi, (_, digits: string) => rupees(Number(digits.replace(/,/g, ""))));
+}
+
+/** The cart's warnings, with one budget: a limit stated in the chat replaces the profile's usual one,
+    in the same words as the order preview (backend agent/gate.py). */
+export function cartWarnings(warnings: string[], subtotal: number, limit: number | null): string[] {
+  if (limit === null) return warnings;
+  const others = warnings.filter((w) => !w.includes(" is above your budget of "));
+  return subtotal > limit ? [`${rupees(subtotal)}, over your ${rupees(limit)} budget`, ...others] : others;
 }
 
 /** The server already takes dish and restaurant ids out of replies. This covers chats saved before it
@@ -127,4 +135,9 @@ export function mentionsOrders(text: string): boolean {
 
 export function rupees(amount: number): string {
   return `₹${amount.toLocaleString("en-IN")}`;
+}
+
+/** "Demo: deliveries run 10x faster", with the server's number. Null when they run in real time. */
+export function speedNote(speed: number | undefined): string | null {
+  return speed !== undefined && speed > 1 ? `Demo: deliveries run ${speed}x faster` : null;
 }

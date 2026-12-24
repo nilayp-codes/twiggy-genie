@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.clock import as_utc
+from app.money import indian
 from app.models import Dish, Order, Restaurant, User
 from app.schemas import CartItemView, UsualCard, UsualOrder
 from app.services.guardrails import dish_allowed, restaurant_orderable
@@ -26,12 +27,12 @@ def combo(order: Order) -> tuple[str, tuple[tuple[str, int], ...]]:
 
 def order_message(items: list[CartItemView], restaurant_name: str) -> str:
     """The chat message that orders exactly this again. The price tells apart dishes that share a name."""
-    dishes = [("" if i.qty == 1 else f"{i.qty} x ") + f"{i.name} (₹{i.price})" for i in items]
+    dishes = [("" if i.qty == 1 else f"{i.qty} x ") + f"{i.name} (₹{indian(i.price)})" for i in items]
     text = f"{MESSAGE_PREFIX}{', '.join(dishes)} from {restaurant_name}"
     if len(text) <= _LONG_MESSAGE:
         return text
     total = sum(i.line_total for i in items)
-    return f"{MESSAGE_PREFIX}{', '.join(dishes[:2])} and {len(dishes) - 2} more (₹{total}) from {restaurant_name}"
+    return f"{MESSAGE_PREFIX}{', '.join(dishes[:2])} and {len(dishes) - 2} more (₹{indian(total)}) from {restaurant_name}"
 
 
 def as_of_today(db: Session, user: User, order: Order) -> tuple[list[CartItemView], str | None]:

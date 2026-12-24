@@ -9,9 +9,11 @@ import { ItemList, Totals } from "@/components/chat/Cards";
 import { CheckIcon, PlacedTick } from "@/components/icons";
 import { api } from "@/lib/api";
 import { followOrder } from "@/lib/followOrder";
+import { useTimeLeft } from "@/lib/useTimeLeft";
 import { streamOrder } from "@/lib/orderStream";
 import { shortOrderId } from "@/lib/reply";
 import type { Order } from "@/lib/types";
+import { speedNote } from "@/lib/words";
 
 // The order lifecycle (the last two are its ends): status -> what the card is called.
 const STEPS: [string, string][] = [
@@ -91,12 +93,25 @@ export function useLiveOrder(id: string, initial: Order | undefined, onStatus: (
   return read ?? initial;
 }
 
+/** The delivery time of an order on its way: what is left of it, and why the demo is quick. */
+export function OrderTotals({ order }: { order: Order }) {
+  const over = order.status === "CANCELLED" || order.status === "DELIVERED";
+  const left = useTimeLeft(order);
+  const note = over ? null : speedNote(order.sim_speed);
+  return (
+    <>
+      <Totals total={order.total} address={order.delivery_address}
+        left={over ? undefined : left} eta={over || left !== undefined ? undefined : order.eta_min} />
+      {note && <p className="mt-2 text-xs text-muted">{note}</p>}
+    </>
+  );
+}
+
 /** `initial` comes with a live reply; after a reload the order is read by its id. */
 export function OrderCard({ id, initial, fresh, fallback, onStatus }: Props) {
   const order = useLiveOrder(id, initial, onStatus);
   if (!order) return fallback;
   const cancelled = order.status === "CANCELLED";
-  const over = cancelled || order.status === "DELIVERED";
   return (
     <div role="group" aria-label={cancelled ? "Cancelled order" : "Placed order"} className={`card overflow-hidden ${fresh ? "slide-up" : ""}`}>
       <header className={`flex items-center gap-3 px-4 py-3 ${cancelled ? "bg-chili-soft" : "bg-leaf text-on-leaf"}`}>
@@ -116,7 +131,7 @@ export function OrderCard({ id, initial, fresh, fallback, onStatus }: Props) {
       <div className="px-4 py-3">
         <Tracker status={order.status} />
         <ItemList items={order.items} />
-        <Totals total={order.total} eta={over ? undefined : order.eta_min} address={order.delivery_address} />
+        <OrderTotals order={order} />
         <OrderId id={order.order_id} />
       </div>
     </div>

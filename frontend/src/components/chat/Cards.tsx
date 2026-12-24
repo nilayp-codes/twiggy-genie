@@ -27,8 +27,10 @@ export function ItemList({ items, changes }: { items: CartItem[]; changes?: Cart
   );
 }
 
-/** `eta` is left out once there is nothing to wait for. */
-export function Totals({ total, eta, address }: { total: number; eta?: number; address: string }) {
+type TotalsProps = { total: number; eta?: number; left?: number; address: string };
+
+/** `eta` (a preview) or `left` (a placed order); both are left out once there is nothing to wait for. */
+export function Totals({ total, eta, left, address }: TotalsProps) {
   return (
     <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-t border-dashed border-line pt-3">
       <dt className="text-muted">Total</dt>
@@ -37,6 +39,12 @@ export function Totals({ total, eta, address }: { total: number; eta?: number; a
         <>
           <dt className="text-muted">Arrives in</dt>
           <dd className="text-right">about {eta} min</dd>
+        </>
+      )}
+      {left !== undefined && (
+        <>
+          <dt className="text-muted">Time left</dt>
+          <dd className="text-right">about {left} min</dd>
         </>
       )}
       <dt className="text-muted">Deliver to</dt>
@@ -84,6 +92,18 @@ export function PreviewCard({ data, open, fresh, onYes, onChange }: PreviewProps
           <p className="mt-3 text-sm text-muted">This preview is closed.</p>
         )}
       </div>
+    </div>
+  );
+}
+
+type ConfirmProps = { total: number; fresh: boolean; onYes: () => void; onNo: () => void };
+
+/** The second question above ₹2,000, answered with a tap. Each button sends an ordinary chat message. */
+export function ConfirmButtons({ total, fresh, onYes, onNo }: ConfirmProps) {
+  return (
+    <div role="group" aria-label="Confirm the amount" className={`grid gap-2 sm:grid-cols-2 ${fresh ? "rise" : ""}`}>
+      <button type="button" className="btn-primary" onClick={onYes}>Yes, place {rupees(total)} order</button>
+      <button type="button" className="btn-secondary" onClick={onNo}>No, change it</button>
     </div>
   );
 }

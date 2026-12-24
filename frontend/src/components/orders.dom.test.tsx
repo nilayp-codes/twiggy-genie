@@ -118,3 +118,35 @@ it("links messages that send the reader to their orders", () => {
   expect(mentionsOrders("Check your cart and orders before trying again.")).toBe(true);
   expect(mentionsOrders("Your order is on the way")).toBe(false);
 });
+
+describe("time left on an active order", () => {
+  const order = (patch: Partial<PastOrder>): PastOrder => ({
+    order_id: "0a1b2c3d-0000-0000-0000-000000000000", status: "PREPARING", restaurant_name: "Chaat Hub 1",
+    items: [ITEM], total: 2310, eta_min: 40, delivery_address: "Eval address, Bengaluru",
+    placed_at: "2026-12-24T10:00:00+00:00", reorder_message: MESSAGE, minutes_left: 7, sim_speed: 10, ...patch,
+  });
+
+  it("shows the server's minutes and speed, and counts down", () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "Date"] });
+    render(<OrderRow order={order({})} onAgain={() => undefined} />);
+    expect(box.textContent).toContain("about 7 min");
+    expect(box.textContent).toContain("Demo: deliveries run 10x faster");
+    expect(box.textContent).toContain("₹2,310");
+    expect(box.textContent).not.toContain("40 min");
+    act(() => void vi.advanceTimersByTime(125_000));
+    expect(box.textContent).toContain("about 5 min");
+    vi.useRealTimers();
+  });
+
+  it("is gone once the order is over", () => {
+    render(<OrderRow order={order({ status: "DELIVERED", minutes_left: null })} onAgain={() => undefined} />);
+    expect(box.textContent).not.toContain("Time left");
+    expect(box.textContent).not.toContain("faster");
+  });
+
+  it("has no note when deliveries run in real time", () => {
+    render(<OrderRow order={order({ sim_speed: 1 })} onAgain={() => undefined} />);
+    expect(box.textContent).toContain("Time left");
+    expect(box.textContent).not.toContain("faster");
+  });
+});

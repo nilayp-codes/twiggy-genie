@@ -23,6 +23,8 @@ let box: HTMLDivElement;
 let root: Root;
 let dispatch: (action: Action) => void;
 const picked = vi.fn();
+const yes = vi.fn();
+const no = vi.fn();
 
 function Harness({ start }: { start: ChatState }) {
   const [state, send] = useReducer(reducer, start);
@@ -30,7 +32,7 @@ function Harness({ start }: { start: ChatState }) {
     dispatch = send;
   }, [send]);
   return (
-    <MessageList state={state} cart={null} onYes={() => undefined} onChange={() => undefined} onPick={picked}
+    <MessageList state={state} cart={null} onYes={yes} onChange={() => undefined} onNo={no} onPick={picked}
       onOrderStatus={() => undefined} />
   );
 }
@@ -39,6 +41,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "requestAnimationFrame", "cancelAnimationFrame", "performance"] });
   reduced = false;
   picked.mockClear();
+  yes.mockClear();
+  no.mockClear();
   window.matchMedia = () => ({ matches: reduced, addEventListener: () => undefined, removeEventListener: () => undefined }) as unknown as MediaQueryList;
   box = document.body.appendChild(document.createElement("div"));
   root = createRoot(box);
@@ -232,5 +236,49 @@ describe("order lines", () => {
     expect(announced()).toContain("Your order is on the way. Dosa Corner");
     run({ type: "orderStatus", order: order("DELIVERED") });
     expect(announced()).toContain("Your order has arrived. Dosa Corner");
+  });
+});
+
+describe("the second question above ₹2,000", () => {
+  const ask = (): Action[] => [
+    send("yes"),
+    event("confirm", { total: 2310 }),
+    event("token", { text: "This order comes to Rs 2310. Reply yes again to confirm." }),
+    event("done", { lang: "en", price_limit: null }),
+  ];
+
+  it("gets two buttons naming the amount, once the words are there", () => {
+    render();
+    run(...ask());
+    expect(button("Yes, place ₹2,310 order")).toBeUndefined(); // still typing
+    wait(3000);
+    expect(screen()).toContain("₹2,310");
+    click(button("Yes, place ₹2,310 order")!);
+    click(button("No, change it")!);
+    expect([yes.mock.calls.length, no.mock.calls.length]).toEqual([1, 1]);
+  });
+
+  it("closes once another message is sent", () => {
+    render();
+    run(...ask());
+    wait(3000);
+    run(send("no"));
+    expect(button("Yes, place")).toBeUndefined();
+  });
+
+  it("comes back after a reload, and only on the last reply", () => {
+    const asked = message(2, "assistant", "Reply yes again.", { confirm_total: 2310 });
+    render(reducer(emptyChat, { type: "loaded", conversation: conversation([message(1, "user", "yes"), asked]) }));
+    expect(button("Yes, place ₹2,310 order")).toBeDefined();
+  });
+});
+
+describe("a budget stated in the chat", () => {
+  it("is kept for the cart from the turn's end and from a reload", () => {
+    const after = (data: Record<string, unknown>) => reducer(reducer(emptyChat, send("x")), { type: "event", event: "done", data });
+    expect(after({ lang: "en", price_limit: 900 }).priceLimit).toBe(900);
+    expect(after({ lang: "en", price_limit: null }).priceLimit).toBeNull();
+    const loaded = reducer(emptyChat, { type: "loaded", conversation: { ...conversation([]), price_limit: 900 } });
+    expect(loaded.priceLimit).toBe(900);
   });
 });

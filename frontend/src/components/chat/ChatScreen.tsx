@@ -19,7 +19,7 @@ import { useChat } from "@/lib/useChat";
 import type { Cart } from "@/lib/types";
 import { onScreen } from "@/lib/reply";
 
-function CartOnPhone({ cart, failed }: { cart: Cart | null; failed: boolean }) {
+function CartOnPhone({ cart, failed, limit }: { cart: Cart | null; failed: boolean; limit: number | null }) {
   const [open, setOpen] = useState(false);
   const changes = useCartChanges(cart);
   return (
@@ -37,7 +37,7 @@ function CartOnPhone({ cart, failed }: { cart: Cart | null; failed: boolean }) {
               <CrossIcon />
             </button>
           </div>
-          <CartPanel cart={cart} failed={failed} />
+          <CartPanel cart={cart} failed={failed} limit={limit} />
         </div>
       </Modal>
     </div>
@@ -54,22 +54,28 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
     pin();
     void chat.submit(text);
   };
+  // "No" really says no, so nothing stays waiting for a yes; then the box is ready for the change.
+  const no = () => {
+    submit("no");
+    input.current?.focus();
+  };
   return (
     <main id="main" className="flex min-w-0 flex-1 flex-col">
       <h1 className="sr-only">Chat with Genie</h1>
       {/* tabIndex -1: a place for focus to land, not a control, so no ring around the whole chat.
           relative: the screen-reader-only labels are positioned, and without it they make the PAGE scroll. */}
-      <div ref={box} tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto px-3 py-4 focus-visible:shadow-none focus-visible:outline-none sm:px-6">
+      <div ref={box} tabIndex={-1} className="relative min-h-0 flex-1 overflow-y-auto px-3 py-4 [scrollbar-gutter:stable] focus-visible:shadow-none focus-visible:outline-none sm:px-6">
         <div className="mx-auto max-w-2xl">
           {opening && <p role="status" className="text-muted">{openingSlow ? "Waking up the kitchen…" : "Opening the chat…"}</p>}
           {!opening && state.items.length === 0 && (
             <EmptyChat profile={chat.profile} usual={chat.usual} onPick={(text) => { box.current?.focus(); submit(text); }} />
           )}
           <MessageList state={state} cart={chat.cart} onYes={() => submit("yes")} onPick={submit} onChange={() => input.current?.focus()}
-            onOrderStatus={chat.noteOrder} />
+            onNo={no} onOrderStatus={chat.noteOrder} />
         </div>
       </div>
-      <div className="px-3 pt-1 pb-2 sm:px-6">
+      {/* reserves the same gutter as the messages; py-2 keeps the focus ring from being clipped */}
+      <div className="overflow-hidden px-3 py-2 [scrollbar-gutter:stable] sm:px-6">
         <div className="mx-auto max-w-2xl">
           {state.notice && (
             <div className="notice mb-2">
@@ -81,7 +87,7 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
             busy={busy} profile={chat.profile} inputRef={input} />
         </div>
       </div>
-      <CartOnPhone cart={chat.cart} failed={chat.failed.cart} />
+      <CartOnPhone cart={chat.cart} failed={chat.failed.cart} limit={state.priceLimit} />
     </main>
   );
 }
@@ -111,7 +117,7 @@ export function ChatScreen() {
         {/* tabIndex 0: a long cart scrolls, and a keyboard must be able to reach it to scroll */}
         <aside aria-labelledby="cart-title" tabIndex={0} className="w-72 shrink-0 overflow-y-auto border-l border-line bg-card p-4 max-md:hidden">
           <h2 id="cart-title" className="mb-3 text-xl font-bold">Your cart</h2>
-          <CartPanel cart={chat.cart} failed={chat.failed.cart} />
+          <CartPanel cart={chat.cart} failed={chat.failed.cart} limit={chat.state.priceLimit} />
         </aside>
       </div>
       <Modal open={drawer} onClose={() => setDrawer(false)} label="Your chats" className="drawer">

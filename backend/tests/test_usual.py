@@ -175,7 +175,7 @@ def test_cart_steps_never_add_twice() -> None:
 def test_a_very_long_order_still_fits_in_a_chat_message() -> None:
     items = [CartItemView(dish_id=f"D{n}", name="A rather long dish name " * 3, price=100, qty=1, line_total=100) for n in range(12)]
     message = reorder.order_message(items, "Chaat Hub 1")
-    assert message.startswith(reorder.MESSAGE_PREFIX) and "and 10 more (₹1200)" in message and len(message) < 1000
+    assert message.startswith(reorder.MESSAGE_PREFIX) and "and 10 more (₹1,200)" in message and len(message) < 1000
 
 
 # ---- the order itself ---------------------------------------------------------------------------

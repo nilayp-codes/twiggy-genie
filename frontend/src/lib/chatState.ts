@@ -23,6 +23,7 @@ export type AssistantItem = {
   text: string;
   steps: Step[];
   preview: PreviewCardData | null;
+  confirmTotal: number | null; // asked for the second "yes" on this amount (above ₹2,000)
   orders: Order[]; // sent live by the server
   orderIds: string[]; // from a saved trace: the card is fetched
   live: boolean; // the reply is still being written
@@ -44,11 +45,12 @@ export type ChatState = {
   notice: string | null;
   turns: number; // messages sent from this page, used to make unique keys
   lang: Lang; // of the chat's latest message, as the server read it
+  priceLimit: number | null; // stated in this chat: the cart warns about it, as the preview does
   seen: Record<string, string>; // order id -> the status the chat has shown, so each change is said once
 };
 
 export const emptyChat: ChatState = {
-  conversationId: null, items: [], phase: "idle", notice: null, turns: 0, lang: "en", seen: {},
+  conversationId: null, items: [], phase: "idle", notice: null, turns: 0, lang: "en", priceLimit: null, seen: {},
 };
 
 export type Action =
@@ -67,7 +69,7 @@ export const NO_REPLY_TEXT =
   "That message got no reply. Check your cart and orders before sending it again.";
 
 function assistant(key: string, patch: Partial<AssistantItem> = {}): AssistantItem {
-  return { kind: "assistant", key, text: "", steps: [], preview: null, orders: [], orderIds: [], live: false, fresh: false, problem: null, ...patch };
+  return { kind: "assistant", key, text: "", steps: [], preview: null, confirmTotal: null, orders: [], orderIds: [], live: false, fresh: false, problem: null, ...patch };
 }
 
 export function fromMessage(message: Message): Item {
@@ -79,7 +81,9 @@ export function fromMessage(message: Message): Item {
   const steps = message.tools.map((t): Step => ({
     name: t.name, args: t.args, status: t.ok ? "ok" : "failed", summary: t.summary, ms: t.ms,
   }));
-  return assistant(key, { text: message.text, steps, preview: message.preview, orderIds });
+  return assistant(key, {
+    text: message.text, steps, preview: message.preview, confirmTotal: message.confirm_total ?? null, orderIds,
+  });
 }
 
 /** The reply that is being written. An order line may have been added after it. */
@@ -113,6 +117,8 @@ function finishStep(steps: Step[], data: Record<string, unknown>): Step[] {
   );
 }
 
+const toLimit = (value: unknown) => (typeof value === "number" ? value : null);
+
 function onEvent(state: ChatState, event: string, data: Record<string, unknown>): ChatState {
   switch (event) {
     case "conversation":
@@ -131,10 +137,14 @@ function onEvent(state: ChatState, event: string, data: Record<string, unknown>)
     }
     case "preview":
       return editReply(state, () => ({ preview: data as unknown as PreviewCardData }));
+    case "confirm":
+      return editReply(state, () => ({ confirmTotal: Number(data.total) }));
     case "token":
       return editReply(state, (r) => ({ text: r.text + String(data.text) }));
     case "done":
-      return { ...editReply(state, () => ({ live: false })), phase: "idle", lang: toLang(data.lang) };
+      return {
+        ...editReply(state, () => ({ live: false })), phase: "idle", lang: toLang(data.lang), priceLimit: toLimit(data.price_limit),
+      };
     case "error": {
       // NOT_SAVED: the reply is on screen but not stored. GENIE_BUSY: there may be no reply at all.
       const message = String(data.message);
@@ -164,6 +174,7 @@ export function reducer(state: ChatState, action: Action): ChatState {
       const unanswered = !action.conversation.busy && items.at(-1)?.kind === "user";
       return {
         ...state, items, conversationId: action.conversation.id, lang: toLang(action.conversation.lang), seen: {},
+        priceLimit: toLimit(action.conversation.price_limit),
         phase: action.conversation.busy ? "recovering" : "idle", notice: unanswered ? NO_REPLY_TEXT : null,
       };
     }
@@ -204,14 +215,27 @@ export function toAction(sse: SseEvent): Extract<Action, { type: "event" }> | nu
 
 const lines = (items: CartItem[]) => items.map((i) => `${i.dish_id}:${i.qty}`).sort().join(",");
 
+/** The reply that can be answered with a button: the last message, with no turn running. */
+function answerable(state: ChatState, key: string): AssistantItem | null {
+  const last = state.items.findLast((item) => item.kind !== "update"); // an order line closes nothing
+  return state.phase === "idle" && last?.kind === "assistant" && last.key === key ? last : null;
+}
+
 /**
- * Only the newest preview can be answered: it must be the last message, no turn may be running, and the
- * cart must still hold what it lists. A profile change can empty the cart behind a saved preview.
+ * Only the newest preview can be answered, and only while the cart still holds what it lists. A profile
+ * change can empty the cart behind a saved preview.
  */
 export function isOpenPreview(state: ChatState, key: string, cart: Cart | null): boolean {
-  const last = state.items.findLast((item) => item.kind !== "update"); // an order line closes nothing
-  if (state.phase !== "idle" || last?.kind !== "assistant" || last.key !== key || !last.preview) return false;
-  return cart === null || lines(cart.items) === lines(last.preview.preview.items);
+  const reply = answerable(state, key);
+  if (!reply?.preview) return false;
+  return cart === null || lines(cart.items) === lines(reply.preview.preview.items);
+}
+
+/** The same for the second question above ₹2,000: the cart must still come to the amount it names. */
+export function isOpenConfirm(state: ChatState, key: string, cart: Cart | null): boolean {
+  const total = answerable(state, key)?.confirmTotal;
+  if (total === null || total === undefined) return false;
+  return cart === null || cart.subtotal === total;
 }
 
 export function cartFromEvent(action: { event: string; data: Record<string, unknown> }): Cart | null {

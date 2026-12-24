@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { changedFields, type ProfileFields } from "./profileChanges";
 import { emptyChat, reducer } from "./chatState";
 import type { Step } from "./chatState";
-import { allergenLine, describeStep, inRupees, statusLine, traceHeadline, withoutIds } from "./words";
+import { allergenLine, cartWarnings, describeStep, inRupees, speedNote, statusLine, traceHeadline, withoutIds } from "./words";
 
 describe("the trace in plain words", () => {
   it("names what happened and the result", () => {
@@ -117,5 +117,39 @@ describe("changedFields", () => {
   it("ignores the order of allergens and sends an emptied list", () => {
     expect(changedFields(before, { ...before, allergens: ["egg", "soy"] })).toEqual({});
     expect(changedFields(before, { ...before, allergens: [] })).toEqual({ allergens: [] });
+  });
+});
+
+describe("amounts in Indian grouping", () => {
+  it.each([
+    ["total Rs 2310, 40 min", "total ₹2,310, 40 min"],
+    ["Rs 123456, 1 items", "₹1,23,456, 1 items"],
+    ["a budget of ₹2500, over", "a budget of ₹2,500, over"],
+    ["Total ₹2,310 is above", "Total ₹2,310 is above"],
+  ])("shows %s as %s", (from, to) => {
+    expect(inRupees(from)).toBe(to);
+  });
+});
+
+describe("the cart's budget warnings", () => {
+  const PROFILE = "Total ₹2,310 is above your budget of ₹500.";
+
+  it("shows the profile budget when no limit was stated in the chat", () => {
+    expect(cartWarnings([PROFILE], 2310, null)).toEqual([PROFILE]);
+  });
+
+  it("shows the stated limit instead, in the preview's words", () => {
+    expect(cartWarnings([PROFILE, "Closing soon."], 2310, 2000)).toEqual(["₹2,310, over your ₹2,000 budget", "Closing soon."]);
+  });
+
+  it("says nothing about money inside the stated limit", () => {
+    expect(cartWarnings([PROFILE], 2310, 3000)).toEqual([]);
+  });
+});
+
+describe("the demo's speed note", () => {
+  it("uses the server's number, and is left out in real time", () => {
+    expect(speedNote(10)).toBe("Demo: deliveries run 10x faster");
+    expect([speedNote(1), speedNote(undefined)]).toEqual([null, null]);
   });
 });

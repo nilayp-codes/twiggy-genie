@@ -5,9 +5,12 @@
 import { ItemList } from "@/components/chat/Cards";
 import { useCartChanges } from "@/lib/hooks";
 import type { Cart } from "@/lib/types";
-import { inRupees, rupees } from "@/lib/words";
+import { cartWarnings, inRupees, rupees } from "@/lib/words";
 
-export function CartPanel({ cart, failed }: { cart: Cart | null; failed: boolean }) {
+type Props = { cart: Cart | null; failed: boolean; limit: number | null };
+
+/** `limit` is the budget stated in this chat, if there is one. */
+export function CartPanel({ cart, failed, limit }: Props) {
   const changes = useCartChanges(cart);
   if (!cart) {
     const text = failed ? "Could not load your cart. Reload the page to try again." : "Loading your cart…";
@@ -16,6 +19,7 @@ export function CartPanel({ cart, failed }: { cart: Cart | null; failed: boolean
   if (cart.items.length === 0) {
     return <p className="text-sm text-muted">Your cart is empty. Ask Genie for something and it will show up here.</p>;
   }
+  const warnings = cartWarnings(cart.warnings, cart.subtotal, limit);
   return (
     <div>
       <p className="mb-2 font-bold break-words">{cart.restaurant_name}</p>
@@ -25,9 +29,9 @@ export function CartPanel({ cart, failed }: { cart: Cart | null; failed: boolean
         <span key={changes.version} className={`text-lg font-bold tabular-nums ${changes.total ? "flash" : ""}`}>{rupees(cart.subtotal)}</span>
       </div>
       {cart.eta_min !== null && <p className="text-sm text-muted">Delivery in about {cart.eta_min} min</p>}
-      {cart.warnings.length > 0 && (
+      {warnings.length > 0 && (
         <ul className="notice mt-3 space-y-1">
-          {cart.warnings.map((warning) => <li key={warning}>{inRupees(warning)}</li>)}
+          {warnings.map((warning) => <li key={warning}>{inRupees(warning)}</li>)}
         </ul>
       )}
       <p className="mt-3 text-sm text-muted">To change it, just tell Genie: &ldquo;make it two&rdquo;.</p>
