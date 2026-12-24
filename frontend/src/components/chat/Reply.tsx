@@ -7,6 +7,7 @@ import { useRef } from "react";
 
 import { PreviewCard } from "@/components/chat/Cards";
 import { OrderCard } from "@/components/chat/OrderCard";
+import { OrdersLink } from "@/components/chat/OrdersLink";
 import { Prose } from "@/components/chat/Prose";
 import { Dots, Trace } from "@/components/chat/Trace";
 import { LeafMark } from "@/components/icons";
@@ -89,6 +90,7 @@ export function Reply({ item, open, pickable, waking, onYes, onChange, onPick, o
           <PreviewCard data={item.preview} open={open} fresh={item.fresh} onYes={onYes} onChange={onChange} />
         )}
         {item.problem && <p className="notice" role="alert">{onScreen(item.problem)}</p>}
+        {done && <OrdersLink text={`${item.text}\n${item.problem ?? ""}`} />}
       </div>
     </article>
   );

@@ -18,9 +18,9 @@ const STEPS: [string, string][] = [
   ["PLACED", "Order placed"], ["ACCEPTED", "Accepted"], ["PREPARING", "Preparing"],
   ["OUT_FOR_DELIVERY", "On the way"], ["DELIVERED", "Delivered"],
 ];
-const TITLES: Record<string, string> = { ...Object.fromEntries(STEPS), CANCELLED: "Cancelled" };
+export const TITLES: Record<string, string> = { ...Object.fromEntries(STEPS), CANCELLED: "Cancelled" };
 
-function Tracker({ status }: { status: string }) {
+export function Tracker({ status }: { status: string }) {
   const at = STEPS.findIndex(([name]) => name === status);
   if (at < 0) return null;
   return (
@@ -70,10 +70,10 @@ type Props = {
   onStatus: (order: Order) => void; // must not change between renders: it is part of the following
 };
 
-/** `initial` comes with a live reply; after a reload the order is read by its id. */
-export function OrderCard({ id, initial, fresh, fallback, onStatus }: Props) {
+/** The order as the server last told it, following its status while it can still change. `initial`
+    and `onStatus` must not change between renders: they are part of the following. */
+export function useLiveOrder(id: string, initial: Order | undefined, onStatus: (order: Order) => void): Order | undefined {
   const [read, setRead] = useState<Order | null>(null);
-  const order = read ?? initial;
 
   useEffect(
     () =>
@@ -88,7 +88,12 @@ export function OrderCard({ id, initial, fresh, fallback, onStatus }: Props) {
       }),
     [id, initial, onStatus],
   );
+  return read ?? initial;
+}
 
+/** `initial` comes with a live reply; after a reload the order is read by its id. */
+export function OrderCard({ id, initial, fresh, fallback, onStatus }: Props) {
+  const order = useLiveOrder(id, initial, onStatus);
   if (!order) return fallback;
   const cancelled = order.status === "CANCELLED";
   const over = cancelled || order.status === "DELIVERED";

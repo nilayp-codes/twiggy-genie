@@ -11,7 +11,10 @@ import { errorFrom } from "@/lib/api";
 const replace = vi.fn();
 const api = vi.fn();
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ replace, prefetch: () => undefined, push: replace }) }));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace, prefetch: () => undefined, push: replace }),
+  usePathname: () => "/signup",
+}));
 vi.mock("@/lib/api", async (real) => ({ ...(await real<typeof import("@/lib/api")>()), api: (...args: unknown[]) => api(...args) }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
