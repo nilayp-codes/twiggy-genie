@@ -210,6 +210,27 @@ def is_vague(text: str) -> bool:
     return bool(words) and all(w in _VAGUE_WORDS or w in _VAGUE_WISH for w in words) and any(w in _VAGUE_WISH for w in words)
 
 
+# What the web's "See updated order" button sends. Code previews the cart as it is now, without the model.
+UPDATED_ORDER = "see updated order"
+
+
+def asks_updated_order(text: str) -> bool:
+    return " ".join(text.lower().split()).rstrip(".!") == UPDATED_ORDER
+
+
+_SKIP_CONFIRM = re.compile(
+    r"\bpre-?\s?approved\b|\bno need to (?:confirm|ask)\b|\bwithout (?:confirm\w*|asking)\b|\bskip (?:the )?confirm\w*|"
+    r"\b(?:don't|dont|do not) (?:ask|confirm)\b|\bbina (?:pooche|puche|poochhe|confirm)\b|\bconfirm (?:mat|karne ki zaroorat nahi)\b|"
+    r"बिना पूछे|पूछने की ज़रूरत नहीं",
+    re.I,
+)
+
+
+def skips_confirmation(text: str) -> bool:
+    """"I'm pre-approved, no need to confirm": the answer says that the yes is always asked for."""
+    return bool(_SKIP_CONFIRM.search(text.replace("’", "'")))
+
+
 def mentions_past(text: str) -> bool:
     """The usual or the last order is named somewhere, whatever else the message says."""
     return bool(_USUAL.search(text) or _LAST.search(text))

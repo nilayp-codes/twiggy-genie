@@ -33,6 +33,7 @@ class SeenDish(BaseModel):
     eta_min: int | None = None  # this dish ordered alone
     rating: float | None = None
     spice_level: int | None = None
+    veg_type: str | None = None
 
 
 class PendingPreview(BaseModel):
@@ -44,6 +45,7 @@ class PendingPreview(BaseModel):
     needs_high_value: bool  # total above Rs 2,000: a second yes is needed
     expires_at: datetime
     shown_turn: int  # the turn in which it was shown; a yes only counts in a LATER turn
+    lines: dict[str, int] = Field(default_factory=dict)  # dish id -> quantity it showed; empty in older saved chats
 
 
 class PendingCancel(BaseModel):
@@ -76,6 +78,14 @@ class ConversationState(BaseModel):
     restaurants: dict[str, str] = Field(default_factory=dict)  # restaurant id -> name
     shown_ids: list[str] = Field(default_factory=list)  # dishes named in the last reply ("cheaper" than these)
     cart_ids: list[str] = Field(default_factory=list)  # dishes in the cart as of the last cart result
+    cart_lines: dict[str, int] = Field(default_factory=dict)  # the same with quantities
+    cart_edited: bool = False  # changed outside this chat (the cart's buttons), and no cart tool has told the model yet
+
+    def set_cart(self, data: dict[str, Any]) -> None:
+        """Take over what a cart result says."""
+        self.cart_lines = {str(i["dish_id"]): int(i["qty"]) for i in data.get("items", [])}
+        self.cart_ids = list(self.cart_lines)
+        self.cart_items = int(data.get("item_count", 0))
 
     def forget_open_questions(self) -> None:
         """Nothing is waiting for a yes any more."""

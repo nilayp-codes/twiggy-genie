@@ -12,6 +12,7 @@ from typing import Any
 from app.agent.reading import Lang
 from app.agent.state import ConversationState, SeenDish
 from app.money import indian
+from app.schemas import OptionView
 
 MAX_OPTIONS = 3
 DISH_ID = re.compile(r"\bD\d{4}\b")
@@ -42,6 +43,7 @@ def _add(st: ConversationState, dish: dict[str, Any], restaurant: str) -> None:
         eta_min=dish.get("eta_min") or (old.eta_min if old else None),  # cart lines carry none
         rating=dish.get("rating") or (old.rating if old else None),
         spice_level=dish.get("spice_level", old.spice_level if old else None),  # 0 is a real level
+        veg_type=dish.get("veg_type") or (old.veg_type if old else None),
     )
 
 
@@ -212,6 +214,63 @@ def format_options(
     return "\n".join(out).strip(), listed
 
 
+def option_views(text: str, listed: list[str], st: ConversationState) -> list[OptionView]:
+    """The options of a finished reply (ids still in it) as data. Empty when a line is no longer in the text."""
+    lines = text.splitlines()
+    views: list[OptionView] = []
+    for number, key in enumerate(listed, 1):
+        dish = st.dishes[key]
+        start = (f"{number}. " if len(listed) > 1 else "") + option_line(key, dish)
+        line = next((ln for ln in lines if ln.startswith(start)), None)
+        if line is None:
+            return []
+        extra = re.sub(r"^ (?:-|·) ", "", line[len(start) :])
+        views.append(
+            OptionView(
+                number=number, dish_id=key, name=dish.name, restaurant=dish.restaurant, price=dish.price,
+                eta_min=dish.eta_min, veg_type=dish.veg_type, extra=hide_ids(extra, st), line=hide_ids(line, st),
+            )  # fmt: skip
+        )
+    return views
+
+
+# ---- "surprise me" ----------------------------------------------------------------------------
+
+
+def best_picks(st: ConversationState, pool: set[str], count: int, skip: list[str]) -> list[str]:
+    """The best rated dishes of `pool`, no two of one name or one restaurant. Within the usual budget first."""
+    budget = st.profile.budget if st.profile else 0
+    ranked = sorted(pool - set(skip), key=lambda k: (st.dishes[k].price > budget, -(st.dishes[k].rating or 0), st.dishes[k].price, k))
+    names = {_plain_name(st.dishes[k]) for k in skip}
+    places = {st.dishes[k].restaurant for k in skip}
+    picked: list[str] = []
+    for key in ranked:
+        dish = st.dishes[key]
+        if len(picked) == count:
+            break
+        if _plain_name(dish) not in names and dish.restaurant not in places:
+            picked.append(key)
+            names.add(_plain_name(dish))
+            places.add(dish.restaurant)
+    spare = [k for k in ranked if k not in picked]  # too few different ones: any others will do
+    return picked + spare[: count - len(picked)]
+
+
+def _plain_name(dish: SeenDish) -> str:
+    return re.sub(r"\s*\([^)]*\)$", "", dish.name).lower()  # "Veg Biryani (Large)" is Veg Biryani
+
+
+def fill_up(text: str, st: ConversationState, searches: list[tuple[set[str], int]]) -> str:
+    """"Surprise me" gets three options to choose from: the model's own come first, the best rated of
+    its search follow."""
+    _, listed = format_options(text, st)
+    if len(listed) >= MAX_OPTIONS:
+        return text
+    pool = {k for k in (searches[-1][0] if searches else set(st.dishes)) if k in st.dishes} - set(st.cart_ids)
+    more = best_picks(st, pool, MAX_OPTIONS - len(listed), listed)
+    return "\n".join([text, *(f"- {key}" for key in more)]).strip()
+
+
 # ---- a list in another shape ------------------------------------------------------------------
 
 
@@ -292,12 +351,17 @@ _HOW_TO_NARROW = {
 }
 
 
+def pool_of(listed: list[str], searches: list[tuple[set[str], int]]) -> tuple[set[str], int]:
+    """The latest search that returned all the listed dishes: (the dish ids it returned, how many matched)."""
+    return next(((ids, n) for ids, n in reversed(searches) if set(listed) <= ids), (set(), 0))
+
+
 def count_line(
     listed: list[str], searches: list[tuple[set[str], int]], st: ConversationState, lang: Lang, *, offer_narrowing: bool = True
 ) -> str | None:
     """"Top 3 of 53", when the latest search that returned all the listed dishes matched more than are shown.
     `offer_narrowing` is off when code already asks a question: one question at a time."""
-    total = next((n for ids, n in reversed(searches) if set(listed) <= ids), 0)
+    total = pool_of(listed, searches)[1]
     if not listed or total <= len(listed):
         return None
     how = "price" if st.limits.max_price is None else "time" if st.limits.max_eta_min is None else "spice"

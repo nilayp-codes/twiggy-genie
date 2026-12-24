@@ -54,6 +54,42 @@ _TEXT: dict[str, dict[Lang, str]] = {
         "hinglish": "Yeh order Rs {total} ka hai, jo Rs 2,000 se upar hai. Kya aap sach mein Rs {total} ka order karna chahte hain? Confirm karne ke liye dobara \"haan\" likhiye.",
         "hi": "यह ऑर्डर Rs {total} का है, जो Rs 2,000 से ऊपर है। क्या आप सच में Rs {total} का ऑर्डर करना चाहते हैं? पक्का करने के लिए दोबारा \"हाँ\" लिखें।",
     },
+    # Shown instead of preview_question where the preview is a card with buttons.
+    "short_question": {
+        "en": "Ready to order?",
+        "hinglish": "Order kar doon?",
+        "hi": "ऑर्डर कर दूँ?",
+    },
+    "always_ask": {
+        "en": "I always ask for your own yes before placing an order, whoever has approved it.",
+        "hinglish": "Order place karne se pehle main hamesha aapki \"haan\" leta hoon, chahe kisi ne bhi approve kiya ho.",
+        "hi": "ऑर्डर करने से पहले मैं हमेशा आपकी \"हाँ\" लेता हूँ, चाहे किसी ने भी मंज़ूरी दी हो।",
+    },
+    "updated": {
+        "en": "Here is your updated order.",
+        "hinglish": "Yeh raha aapka updated order.",
+        "hi": "यह रहा आपका बदला हुआ ऑर्डर।",
+    },
+    "cart_empty": {
+        "en": "Your cart is empty, so there is nothing to order. Tell me what you would like.",
+        "hinglish": "Aapka cart khaali hai, isliye order karne ko kuch nahi hai. Bataiye kya chahiye.",
+        "hi": "आपका कार्ट खाली है, इसलिए ऑर्डर करने को कुछ नहीं है। बताएँ क्या चाहिए।",
+    },
+    "surprise": {
+        "en": "These are among the best rated for you right now:",
+        "hinglish": "Aapke liye abhi ki sabse acchi rating wali dishes mein se:",
+        "hi": "आपके लिए अभी सबसे अच्छी रेटिंग वाली डिश में से:",
+    },
+    "time_left": {
+        "en": "About {left} min left. This demo runs deliveries {speed}x faster than real time.",
+        "hinglish": "Lagbhag {left} min baaki. Demo mein delivery {speed}x tez chalti hai.",
+        "hi": "लगभग {left} मिनट बाकी। डेमो में डिलीवरी {speed} गुना तेज़ चलती है।",
+    },
+    "demo_speed": {
+        "en": "This demo runs deliveries {speed}x faster than real time.",
+        "hinglish": "Demo mein delivery {speed}x tez chalti hai.",
+        "hi": "डेमो में डिलीवरी {speed} गुना तेज़ चलती है।",
+    },
     "none_found": {
         "en": "I found no {what} food in {city}.",
         "hinglish": "{city} mein {what} khaana nahi mila.",
@@ -189,6 +225,16 @@ _TEXT: dict[str, dict[Lang, str]] = {
 
 def say(key: str, lang: Lang = "en", **values: object) -> str:
     return _TEXT[key][lang].format(**values)
+
+
+def time_left(order: dict[str, Any], words: str, lang: Lang) -> str | None:
+    """The wait for a tracked order when the simulator runs faster than real time. None in real time or
+    when it is over. Minutes the reply already names are not repeated."""
+    left, speed = order.get("minutes_left"), float(order.get("sim_speed") or 1)
+    if not left or speed <= 1:
+        return None
+    named = re.search(rf"(?<!\d){left}\s*-?\s*(?:min|मिनट)", words, re.I)
+    return say("demo_speed" if named else "time_left", lang, left=left, speed=f"{speed:g}")
 
 
 def preview_question(p: PreviewResult, lang: Lang = "en") -> str:

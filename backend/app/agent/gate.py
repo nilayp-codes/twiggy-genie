@@ -100,6 +100,12 @@ def is_expired(preview: PendingPreview, now: datetime) -> bool:
     return as_utc(preview.expires_at) <= as_utc(now)
 
 
+def cart_moved(state: ConversationState) -> bool:
+    """Does the cart hold something else than the open preview showed? (changed with the cart's buttons)"""
+    preview = state.pending_preview
+    return preview is not None and bool(preview.lines) and preview.lines != state.cart_lines
+
+
 def decide(state: ConversationState, text: str, now: datetime) -> Decision:
     """What to do with the user's message. `state.turn` is already the number of THIS turn."""
     reply = classify_reply(text)
@@ -122,7 +128,11 @@ def decide(state: ConversationState, text: str, now: datetime) -> Decision:
 
 
 def _decide_yes(state: ConversationState, preview: PendingPreview, now: datetime) -> Decision:
-    if is_expired(preview, now):
+    if cart_moved(state) and not state.cart_lines:
+        # Emptied, or this very order was placed and saving the reply failed. place_order knows which, and
+        # refuses either way: the id is used, or the cart no longer matches it.
+        return Decision(kind="place")
+    if is_expired(preview, now) or cart_moved(state):  # before the Rs 2,000 question: it would name the old total
         return Decision(kind="refresh_preview")
     if preview.needs_high_value and not state.high_value_asked:
         return Decision(kind="ask_high_value")
@@ -159,9 +169,20 @@ def limits_note(limits: Limits) -> str | None:
     return "Limits the user set earlier in this conversation: " + ", ".join(parts) + ". Keep passing them to every search unless the user changes them."
 
 
+def cart_note(state: ConversationState) -> str | None:
+    """The cart, when it was changed outside this chat. Ids only: names are data and stay out of the prompt."""
+    if not state.cart_edited:
+        return None
+    holds = ", ".join(f"{dish} x {qty}" for dish, qty in state.cart_lines.items()) or "nothing, it is empty"
+    return (
+        f"The user changed the cart outside this chat. It now holds: {holds}. This is the current cart, whatever "
+        "earlier messages say. Call view_cart if you need the names."
+    )
+
+
 def state_note(state: ConversationState) -> str | None:
     """Lines for the system prompt: the active limits, and a warning when a question to the user is still open."""
-    notes = [limits_note(state.limits)]
+    notes = [limits_note(state.limits), cart_note(state)]
     if state.pending_cancel is not None:
         notes.append(
             f"The user was asked to confirm cancelling order {state.pending_cancel.order_id}. Their last "
