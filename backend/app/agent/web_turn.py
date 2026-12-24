@@ -223,7 +223,8 @@ async def _answer(turn: WebTurn, watcher: _Watcher, result: TurnResult, send: Se
         send("token", {"text": piece})
     if not saved:
         return "error", {"code": "NOT_SAVED", "message": NOT_SAVED_TEXT}
-    return "done", {"ended_by": "busy" if result.ended_by in ("budget", "llm_down") else result.ended_by}
+    ended_by = "busy" if result.ended_by in ("budget", "llm_down") else result.ended_by
+    return "done", {"ended_by": ended_by, "lang": result.state.lang}  # lang: for the lines code adds later
 
 
 async def _release(turn: WebTurn) -> bool:

@@ -161,4 +161,5 @@ def get_conversation(db: Session, user_id: str, conversation_id: str) -> Convers
         )  # fmt: skip
         for m in rows
     ]
-    return ConversationDetail(**_summary(conv, utcnow()).model_dump(), messages=messages)
+    lang = (conv.state or {}).get("lang", "en")  # the only part of the agent state that goes out
+    return ConversationDetail(**_summary(conv, utcnow()).model_dump(), messages=messages, lang=lang)

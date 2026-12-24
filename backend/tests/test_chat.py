@@ -213,7 +213,7 @@ def test_order_by_chat_events_reload_and_no_secrets(server: Server) -> None:
     assert of(events, "cart")[0]["cart"]["subtotal"] == 343
     preview = of(events, "preview")[0]["preview"]
     assert preview["total"] == 343 and not {"confirmation_id", "next_step"} & set(preview)
-    assert of(events, "done") == [{"ended_by": "answer"}]  # no cost, no token counts
+    assert of(events, "done") == [{"ended_by": "answer", "lang": "en"}]  # no cost, no token counts
     # The card draws the items, so the text has only the model's words and the question.
     assert reply_text(events).startswith("I picked the dosa.\n\nShall I place this order?")
     assert "Order preview from" not in reply_text(events) and "Rs 343" not in reply_text(events)
@@ -230,13 +230,22 @@ def test_order_by_chat_events_reload_and_no_secrets(server: Server) -> None:
     assert body["messages"][1]["text"] == reply_text(events) and body["messages"][3]["text"] == reply_text(second)
     assert body["messages"][1]["preview"]["preview"]["total"] == 343 and body["messages"][3]["preview"] is None
     assert [t["name"] for t in body["messages"][1]["tools"]] == ["add_to_cart", "preview_order"]
-    assert set(body) == {"id", "title", "busy", "updated_at", "messages"}  # never the agent state
+    assert set(body) == {"id", "title", "busy", "updated_at", "messages", "lang"}  # never the agent state
     listed = httpx2.get(f"{server.url}/api/conversations", headers=auth(token), timeout=30).json()
     assert [c["id"] for c in listed] == [cid] and listed[0]["title"].startswith("one mysore")
 
     ids = confirmation_ids(token)
     everything = r.text + json.dumps(second) + json.dumps(body) + json.dumps(listed)
     assert ids and not any(i in everything for i in ids)
+
+
+def test_the_chat_says_which_language_it_is_in_live_and_after_a_reload(server: Server) -> None:
+    token = new_token(server)
+    server.llm(say("Aaj kya khaana hai?"), say("Theek hai."))
+    first = chat(server, token, "mujhe khaana chahiye")
+    second = chat(server, token, "ok", conversation_of(first))  # "ok" has no language: it is kept
+    assert of(first, "done")[0]["lang"] == of(second, "done")[0]["lang"] == "hinglish"
+    assert saved(server, token, conversation_of(first))["lang"] == "hinglish"
 
 
 def test_the_saved_trace_names_the_order_so_a_reload_can_show_it(server: Server) -> None:
@@ -370,7 +379,7 @@ def test_model_outage_or_spend_stop_is_the_friendly_text(server: Server, error: 
     server.app.state.chat.llm = FailingLLM(error)
     r = send(server, token, "also something sweet", cid)
     events = parse(r.text)
-    assert reply_text(events) == render.BUSY_TEXT and of(events, "done") == [{"ended_by": "busy"}]
+    assert reply_text(events) == render.BUSY_TEXT and of(events, "done") == [{"ended_by": "busy", "lang": "en"}]
     assert "budget" not in r.text.lower() and "$" not in r.text and "quota" not in r.text
     assert httpx2.get(f"{server.url}/api/cart", headers=auth(token), timeout=30).json()["item_count"] == 1
     assert saved(server, token, cid)["messages"][-1]["text"] == render.BUSY_TEXT

@@ -397,3 +397,4 @@ class ConversationSummary(BaseModel):
 
 class ConversationDetail(ConversationSummary):
     messages: list[MessageView]
+    lang: str = "en"  # en | hinglish | hi: the language of the lines the web app writes itself
