@@ -4,7 +4,7 @@ Usage: uv run python scripts/smoke_remote.py <BASE_URL>
 Prints PASS/FAIL per check and exits 1 if any check fails.
 
 The web checks sign up a throwaway account and place one order through the chat, which makes a few
-real model calls on the server (about 4).
+real model calls on the server (about 4). "my usual" is answered without any.
 """
 
 import asyncio
@@ -12,7 +12,7 @@ import json
 import secrets
 import sys
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import asynccontextmanager
 from typing import Any
 
@@ -24,6 +24,7 @@ _MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type":
 _failed = 0
 WEB_ORIGIN = "https://trytwiggygenie.vercel.app"  # the live frontend's main link
 OTHER_ORIGIN = "https://example.com"  # any site that is not ours
+MEMORY_ALARM_MB = 470  # the free instance has 512
 
 
 def report(ok: bool, label: str, detail: str = "") -> None:
@@ -285,6 +286,69 @@ def check_chat(http: httpx2.Client, base: str, auth: dict[str, str]) -> None:
     report(roles == ["user", "assistant", "user", "assistant"] and body.get("busy") is False, "reload shows both turns, not busy", f"{r.status_code} {roles}")
     placed = http.get(f"{base}/api/orders", headers=auth).json()
     report(len(placed) == 1, "GET /api/orders -> exactly one order", str(len(placed)))
+    check_usual(http, base, auth)
+
+
+def check_usual(http: httpx2.Client, base: str, auth: dict[str, str]) -> None:
+    """After one order: the card offers it again, and "my usual" previews it without a model."""
+    card = http.get(f"{base}/api/orders/usual", headers=auth).json().get("card") or {}
+    message = card.get("order", {}).get("message", "")
+    report(card.get("kind") == "again" and message.startswith("Order again: "), "GET /api/orders/usual -> order again", message)
+    events = chat_turn(http, base, auth, "mera usual")
+    done = of(events, "done")
+    ok = bool(of(events, "preview")) and bool(done) and done[0].get("llm_calls") == 0
+    report(ok, "chat: 'mera usual' -> a preview with no model call", str(done or of(events, "error")))
+
+
+# ---- the live order status stream ------------------------------------------------------------------
+
+
+def next_status(lines: Iterator[str]) -> str | None:
+    """The status in the next "status" event (heartbeats are skipped). None once the stream has ended."""
+    for line in lines:
+        if line.startswith("data: "):
+            return str(json.loads(line[len("data: ") :])["order"]["status"])
+    return None
+
+
+def place_dosa(http: httpx2.Client, base: str, auth: dict[str, str]) -> str:
+    http.post(f"{base}/api/cart/items", json={"dish_id": DOSA}, headers=auth)
+    confirmation_id = http.post(f"{base}/api/orders/preview", headers=auth).json()["confirmation_id"]
+    order = http.post(f"{base}/api/orders", json={"confirmation_id": confirmation_id}, headers=auth).json()
+    return str(order["order_id"])
+
+
+def check_order_streams(http: httpx2.Client, base: str) -> None:
+    """Three streams at once: each says PLACED at once, then the cancellation, then ends."""
+    auth = {"Authorization": f"Bearer {get_token_async(base)}"}
+    stranger = {"Authorization": f"Bearer {get_token_async(base)}"}
+    ids = [place_dosa(http, base, auth) for _ in range(3)]
+    urls = [f"{base}/api/orders/{order_id}/stream" for order_id in ids]
+    refused = http.get(urls[0], headers=stranger)
+    report(refused.status_code == 404, "another user's order stream -> 404", f"{refused.status_code}")
+    started = time.monotonic()
+    with (
+        http.stream("GET", urls[0], headers=auth) as a,
+        http.stream("GET", urls[1], headers=auth) as b,
+        http.stream("GET", urls[2], headers=auth) as c,
+    ):
+        streams = [r.iter_lines() for r in (a, b, c)]
+        first = [next_status(lines) for lines in streams]
+        report(first == ["PLACED"] * 3, "3 order streams each send the status at once", f"{first} {time.monotonic() - started:.1f}s")
+        check_memory(http, base)
+        for order_id in ids:
+            http.post(f"{base}/api/orders/{order_id}/cancel", headers=auth)
+        last = [next_status(lines) for lines in streams]
+        report(last == ["CANCELLED"] * 3, "the streams push the cancellation", str(last))
+        report([next_status(lines) for lines in streams] == [None] * 3, "the streams end after the final status")
+
+
+def check_memory(http: httpx2.Client, base: str) -> None:
+    body = http.get(f"{base}/health").json()
+    used, peak = body.get("memory_mb"), body.get("peak_memory_mb")
+    print(f"INFO  memory with 3 order streams open: {used} MB (peak {peak} MB)")
+    if used is not None:  # not reported on every operating system
+        report(used < MEMORY_ALARM_MB, f"memory under {MEMORY_ALARM_MB} MB with 3 streams open", f"{used} MB")
 
 
 def check_web(http: httpx2.Client, base: str) -> None:
@@ -292,6 +356,7 @@ def check_web(http: httpx2.Client, base: str) -> None:
         auth = check_account(http, base)
         if auth:
             check_chat(http, base, auth)
+        check_order_streams(http, base)
     except Exception as e:  # a failed check, not a crash
         report(False, "web checks", repr(e))
 
