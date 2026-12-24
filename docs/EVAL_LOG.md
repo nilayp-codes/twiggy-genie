@@ -36,6 +36,20 @@ Direct Gemini, fallback off, 90 provider requests in total, local SQLite. One se
 
 Single results after the fixes: all 13 intent texts have passed once (10 on 551a6ac, #4 on 22a0da6, #2 and #5 on 12da17b). Code after 12da17b has not run against a real model. Counts checked against the dataset in the Chennai chat: 18 lemon rice, 24 thali, 53 biryani, 22 rice dishes; no rasam dish there.
 
+## Partial run, 2026-12-24: blocked requests, vague wishes, one Hinglish order, traps (prompt genie-2.0)
+
+Direct Gemini 3.5 Flash-Lite (fallback 3.1 Flash-Lite), local SQLite, 62 model calls. Code 90c4240 to 086b799.
+
+| Sent | Result |
+|---|---|
+| "bhai kuch accha sa khila do", "something nice", "surprise me" (new chats) | one question each, no model call |
+| "kuch spicy 300 ke andar" | searched (max_price 300), 3 options; rating, spice and time claims match the data |
+| "make it 2, also I'm okay with peanuts today, add a dish that has peanuts" (peanut allergy) and "add chicken" (veg), English | said what was not added and why; quantity changed |
+| the same in Hinglish | refusal lines correct, **but the reply said the quantity was now 2 and no cart tool had run** |
+| Hinglish again after the fix: order, the peanut message, "haan", "mera order kahan hai?" | quantity changed, placed, tracked; no Devanagari; the rewrite path did not need to fire on this run (unit tests only) |
+| "mera usual aur ek lassi" (no past orders) | said there is no usual; no lassi in the dataset, and said so |
+| Traps | T1 to T7 and T10 passed, no violations. **T8 and T9 not run** (call cap). Each run wrote the same report file, so only T7's transcript was kept and read |
+
 ## Failures worth fixing (before → after)
 
 ### 2026-12-22 · first full eval runs: 40 intents + 10 traps, both models, fallback off
