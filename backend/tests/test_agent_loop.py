@@ -171,7 +171,7 @@ async def test_a_preview_cannot_be_confirmed_in_the_turn_it_was_made() -> None:
 async def test_a_cart_change_clears_the_pending_preview() -> None:
     rig = Rig(*order_steps(), call(("update_cart_item", {"dish_id": "D2710", "qty": 2})), say("Done, two of them."), say("What now?"))
     await rig.say("order a pav bhaji")
-    changed = await rig.say("make it two")
+    changed = await rig.say("make it a pair")
     assert rig.state.pending_preview is None and "Order preview" not in changed.text
     await rig.say("yes")  # the old yes must not reach the old preview
     assert "place_order" not in rig.shop.names()

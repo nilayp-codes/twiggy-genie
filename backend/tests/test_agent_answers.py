@@ -744,6 +744,6 @@ async def test_a_budget_warning_on_the_card_is_not_repeated_by_the_model() -> No
 async def test_a_history_marker_the_model_writes_back_is_not_shown(marker: str) -> None:
     rig = await _previewed()
     rig.script(call(("update_cart_item", {"dish_id": "D2710", "qty": 2})), call(("preview_order", {})), say(marker))
-    changed = await rig.say("make it two")
+    changed = await rig.say("make it a pair")
     assert "[The system" not in changed.text and "[The system" not in (changed.card_text or "")
     assert rig.state.messages[-1]["content"] == PREVIEW_MARKER  # once, written by code

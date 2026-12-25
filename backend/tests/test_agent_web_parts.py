@@ -84,16 +84,24 @@ async def test_see_updated_order_previews_the_new_cart_without_the_model() -> No
 
 
 async def test_the_model_is_told_the_new_cart_until_a_cart_tool_shows_it() -> None:
-    """Button: 1 -> 2. Then "make it 3" must work on the cart as it is."""
+    """Button: 1 -> 2. Then the model, asked for one more, must work on the cart as it is."""
     rig = Rig(*order_steps())
     await rig.say("order a pav bhaji")
     assert all("outside this chat" not in system_of(rig, i) for i in range(4))
     press(rig, 2)
     rig.script(call(("update_cart_item", {"dish_id": "D2710", "qty": 3})), call(("preview_order", {})), say("Done."))
-    result = await rig.say("make it 3")
+    result = await rig.say("one more of that please")
     assert "It now holds: D2710 x 2" in system_of(rig, 4)
     assert "outside this chat" not in system_of(rig, 5)  # the tool result said it
     assert "3 x Pav Bhaji" in result.text and rig.state.cart_lines == {"D2710": 3}
+
+
+async def test_make_it_3_after_a_button_change_sets_three() -> None:
+    rig = Rig(*order_steps())
+    await rig.say("order a pav bhaji")
+    press(rig, 2)
+    result = await rig.say("make it 3")
+    assert result.llm_calls == [] and rig.shop.qty == 3 and "3 x Pav Bhaji" in result.text
 
 
 async def test_the_new_cart_is_still_told_if_the_first_message_did_not_touch_it() -> None:

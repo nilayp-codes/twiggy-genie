@@ -3,6 +3,7 @@
 One call = one user message:  run_turn(state, text) -> TurnResult (with the new state).
 
     gate decision  --"model"-->  about past orders? (usual.py)  --yes-->  code calls the tools, no LLM
+                                 a quantity change, or a pick after "Something else"? --yes-->  code (edits.py)
                                  nothing to search on ("kuch bhi")? --yes-->  code asks one question
                                  --no-->  LLM  <->  tools (up to 8 rounds)  -->  final text
                    --other----->  code answers (place / cancel / ask again), no LLM
@@ -22,13 +23,13 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
-from app.agent import blocked, gate, grounding, history, listing, quick, reading, render, script, usual
+from app.agent import blocked, edits, gate, grounding, history, listing, quick, reading, render, script, usual
 from app.agent.budget import BudgetExceeded
 from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
 from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
 from app.agent.mcp_client import ToolClient, ToolResult, ToolSpec
 from app.agent.prompts import build_system_prompt
-from app.agent.state import ConversationState, Limits, PendingCancel, PendingPreview, PendingUsual
+from app.agent.state import ConversationState, Limits, PendingCancel, PendingPreview, PendingSwap, PendingUsual
 from app.agent.tools import CART_CHANGING, CART_RESULTS, WITHHELD, tools_for_model
 from app.clock import utcnow
 from app.schemas import OptionView, OrderView, PreviewResult, ProfileView, QuickReply, UsualOrder, UsualOrdersResult
@@ -106,6 +107,10 @@ class _Turn:
     searched: bool = False  # a search_restaurants call already ran in this turn (see _remember_limits)
     preview_text: str | None = None  # the rendered preview + question, to append to the final text
     cancel_text: str | None = None
+    ask_text: str | None = None  # "which dish should it replace?", asked while the model was working
+    errors: set[str] = field(default_factory=set)  # error codes the tools returned
+    done_line: str | None = None  # a change code made before the model got the message
+    done_note: str | None = None  # the same, for the model
     placed_order_id: str | None = None
     cancelled_order_id: str | None = None
     # Read from the user's message by code (reading.py).
@@ -183,6 +188,7 @@ class Genie:
         await self._refresh_profile(st)
         await self._refresh_cart(st)
         decision = gate.decide(st, user_text, self._now())
+        _start_or_end_swap(st, ctx, user_text)
         ctx.surprise = ctx.surprise and not listing.DISH_ID.search(_last_said(st))  # after a list it means "you pick"
         if decision.drop_pending:
             st.forget_open_questions()
@@ -190,10 +196,14 @@ class Genie:
         try:
             job = usual.job_for(st, user_text) if decision.kind == "model" else None
             st.pending_usual = None  # an offer of past orders is answered by the next message or not at all
+            edit = edits.job_for(st, user_text) if decision.kind == "model" and job is None else None
+            st.pending_pick = None  # so is "which dish?"
             if job is not None:
                 text, ended = await self._usual_turn(st, ctx, job, user_text), "gate"
             elif decision.kind == "model" and reading.asks_updated_order(user_text):
                 text, ended = await self._updated_order(st, ctx, user_text), "gate"
+            elif edit is not None:
+                text, ended = await self._edit_turn(st, ctx, edit, user_text)
             elif decision.kind == "model" and _was_asked_what(st) and ctx.surprise and (picks := await self._surprise(st, ctx, user_text)):
                 text, ended = picks, "gate"
             elif decision.kind == "model" and _is_vague(st, decision, user_text):
@@ -212,6 +222,9 @@ class Genie:
         short = render.say("short_question", ctx.lang)
         card_text = listing.hide_ids(text.replace(ctx.preview_text, short), st) if ctx.preview_text else None
         options = listing.option_views(text, ctx.listed, st)
+        st.offered_ids = list(ctx.listed)
+        if st.swap is not None and ctx.listed:
+            st.swap.offered = list(ctx.listed)
         text = listing.hide_ids(text, st)  # ids stay in the history and the trace, never on screen
         await emit(TextOut(text=text))
         await emit(self._done(ended, ctx))
@@ -234,7 +247,8 @@ class Genie:
             tools = [t for t in tools if t["function"]["name"] not in SHOW_BLOCKED]
         corrected = False  # at most one rewrite request per turn (grounding.py)
         for _ in range(self._max_rounds):
-            note = "\n".join(n for n in (gate.state_note(st), ctx.language_note, NO_USUAL_NOTE if ctx.no_usual else None) if n)
+            extra = (ctx.done_note, NO_USUAL_NOTE if ctx.no_usual else None)
+            note = "\n".join(n for n in (gate.state_note(st), ctx.language_note, *extra) if n)
             system = build_system_prompt(st.profile, note or None)
             sent = history.recent(st.messages, history.MAX_HISTORY_CHARS)
             result = await self._llm.chat([{"role": "system", "content": system}, *sent], tools, model=self._model)
@@ -281,6 +295,10 @@ class Genie:
             return ToolResult.failure("SHOW_ONLY", "The user only asked to see dishes. Change nothing; list what you found.").text
         if name == "request_cancel":
             return await self._request_cancel(st, ctx, args)
+        if name == "preview_order" and ctx.ask_text:
+            return ToolResult.failure("ASK_FIRST", "The system is asking the user which dish to replace. Do not preview.").text
+        if name == "add_to_cart" and _replaces(st, ctx, args):
+            return await self._replace_for_model(st, ctx, args)
         res = await self._call(ctx, name, args)
         if not res.ok and name in CART_CHANGING and res.data.get("code") in PROFILE_CODES:
             ctx.refused.append(res.data.get("details") or {})
@@ -302,6 +320,7 @@ class Genie:
             st.cart_edited = False  # the model reads this result
         if name in CART_CHANGING:
             _forget_preview(st, ctx)  # any cart change voids the shown preview (D-23)
+            st.swap = None  # "Something else" is answered by the next change to the cart
         if name == "preview_order":
             return await self._on_preview(st, ctx, res)
         if name in CART_RESULTS:
@@ -370,6 +389,81 @@ class Genie:
         ctx.cancel_text = render.cancel_question(order, ctx.lang)
         note = "The system will now ask the user to confirm the cancellation. Do not say it is cancelled."
         return ToolResult.success({"status": "awaiting_user_confirmation", "message": note}).text
+
+    # ---- cart edits code makes by itself (edits.py) -----------------------------------------
+
+    async def _run_steps(self, st: ConversationState, ctx: _Turn, steps: list[tuple[str, dict[str, Any]]]) -> ToolResult | None:
+        """Run the planned tool calls. Returns the first failure, or the last result (None: no steps)."""
+        res = None
+        for name, args in steps:
+            if args.get("qty") == 0 and args["dish_id"] not in st.cart_lines:
+                continue  # replace_cart already took the old dish out
+            res = await self._call(ctx, name, args)
+            if not res.ok:
+                break
+            await self._after_tool(st, ctx, name, args, res)
+        return res
+
+    async def _replace_for_model(self, st: ConversationState, ctx: _Turn, args: dict[str, Any]) -> str:
+        """The model adds a dish that was offered instead of one in the cart: code replaces it, or asks which."""
+        qty = args.get("qty")
+        job = edits.replacement(st, str(args["dish_id"]), qty if isinstance(qty, int) and qty > 1 else 0)
+        if job is None or not (job.steps or job.ask):
+            res = await self._call(ctx, "add_to_cart", args)
+            return await self._after_tool(st, ctx, "add_to_cart", args, res)
+        if job.ask is not None:
+            st.forget_open_questions()
+            st.pending_pick, ctx.ask_text, ctx.preview_text = job.ask, job.words, None
+            return ToolResult.failure("ASK_FIRST", "The system now asks the user which dish to replace. Add nothing.").text
+        done = await self._run_steps(st, ctx, job.steps)
+        assert done is not None  # a plan with steps always calls at least the first
+        return done.text
+
+    async def _edit_turn(self, st: ConversationState, ctx: _Turn, job: edits.Edit, user_text: str) -> tuple[str, EndedBy]:
+        """A change the code understands: no model, unless the message also asks for something else."""
+        if job.drop_swap:
+            st.swap = None
+        if job.ask is not None:
+            st.forget_open_questions()  # one question at a time: a "yes" must not place an older preview
+            st.pending_pick = job.ask
+        failed = await self._run_steps(st, ctx, job.steps)
+        if failed is not None and not failed.ok:
+            return self._code_reply(st, ctx, user_text, render.render_error(failed.data)), "gate"
+        if job.then_model:
+            return await self._edit_then_model(st, ctx, job, user_text)
+        words = job.words
+        if job.preview:
+            res = await self._call(ctx, "preview_order", {})
+            if not res.ok:
+                words = f"{words}\n{render.render_error(res.data)}"
+            await self._after_tool(st, ctx, "preview_order", {}, res)
+        return self._code_reply(st, ctx, user_text, words), "gate"
+
+    async def _edit_then_model(self, st: ConversationState, ctx: _Turn, job: edits.Edit, user_text: str) -> tuple[str, EndedBy]:
+        ctx.done_line = job.words
+        ctx.acted = bool(job.steps)
+        ctx.done_note = (
+            "For this message the system has already handled the quantity and told the user. Do not change that "
+            "quantity. Handle only the rest of the message, then call preview_order."
+        )
+        text, ended = await self._model_turn(st, ctx, user_text)
+        if not (job.steps and ctx.preview_text is None and ctx.cancel_text is None and ctx.ask_text is None):
+            return text, ended
+        res = await self._call(ctx, "preview_order", {})  # the model did not show the changed order
+        await self._after_tool(st, ctx, "preview_order", {}, res)
+        if ctx.preview_text is None:
+            return text, ended
+        st.messages[-1]["content"] = f"{st.messages[-1]['content']}\n\n{PREVIEW_MARKER}"
+        return f"{text}\n\n{ctx.preview_text}", ended
+
+    def _code_reply(self, st: ConversationState, ctx: _Turn, user_text: str, words: str) -> str:
+        """A reply written only by code: what the profile blocked, the line, and the preview if one was made."""
+        said, _ = _code_lines(st, ctx, "")
+        shown = "\n\n".join(part for part in (*said, words, ctx.preview_text) if part)
+        kept = shown.replace(ctx.preview_text, PREVIEW_MARKER) if ctx.preview_text else shown
+        st.messages.append({"role": "user", "content": user_text})
+        st.messages.append({"role": "assistant", "content": kept})
+        return shown
 
     # ---- turns the code answers by itself ---------------------------------------------------
 
@@ -520,8 +614,10 @@ class Genie:
         pv = st.pending_preview
         preview_asked = pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)
         cancel_asked = st.pending_cancel is not None and st.pending_cancel.asked_turn == st.turn and bool(ctx.cancel_text)
+        pick_asked = bool(ctx.ask_text) and not (preview_asked or cancel_asked)
         said, model_text = _code_lines(st, ctx, model_text)
-        words = self._tidy(st, ctx, model_text, preview_asked=preview_asked, code_asks=preview_asked or cancel_asked, for_history=for_history)
+        code_asks = preview_asked or cancel_asked or pick_asked
+        words = self._tidy(st, ctx, model_text, preview_asked=preview_asked, code_asks=code_asks, for_history=for_history)
         # In the history a marker, so the model knows the user was told and does not copy the sentence.
         parts = [f"[The system told the user: {line}]" for line in said] if for_history else said
         parts = [*parts, words.strip()] if words.strip() else [*parts]
@@ -532,6 +628,8 @@ class Genie:
             parts.append(PREVIEW_MARKER if for_history else str(ctx.preview_text))
         if cancel_asked:
             parts.append(CANCEL_MARKER if for_history else str(ctx.cancel_text))
+        if pick_asked:
+            parts.append(str(ctx.ask_text))  # in the history too: the next message answers it
         return "\n\n".join(parts)
 
     def _tidy(self, st: ConversationState, ctx: _Turn, text: str, *, preview_asked: bool, code_asks: bool, for_history: bool) -> str:
@@ -563,7 +661,8 @@ class Genie:
     def _audit(self, st: ConversationState, ctx: _Turn, text: str) -> grounding.Problem:
         """Is the model's final text grounded in what the tools returned? (an empty reply is fine when the code adds a question)"""
         pv = st.pending_preview
-        code_question = (pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)) or bool(ctx.cancel_text)
+        preview_open = pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)
+        code_question = preview_open or bool(ctx.cancel_text) or bool(ctx.ask_text)
         problem = grounding.check(text, st.seen_dish_ids, st.seen_dish_names, expect_text=not code_question)
         searched = set().union(*(ids for ids, _ in ctx.searches))
         on_screen = set(st.shown_ids) | set(st.cart_ids)
@@ -572,18 +671,25 @@ class Genie:
         long_list = listing.too_many(text, st, ctx.read_back | set(st.cart_ids))
         stray = script.stray_words(text, ctx.lang)
         acts = () if ctx.acted else tuple(grounding.false_actions(text))
-        return replace(problem, false_claims=tuple(dict.fromkeys(claims)), long_list=long_list, stray_script=stray, false_actions=acts)
+        refusals = tuple(grounding.false_refusals(text, ctx.errors))
+        return replace(
+            problem, false_claims=tuple(dict.fromkeys(claims)), long_list=long_list, stray_script=stray,
+            false_actions=acts, false_refusals=refusals,
+        )  # fmt: skip
 
     def _repaired(self, st: ConversationState, ctx: _Turn, text: str, problem: grounding.Problem) -> str:
         """The reply when the one rewrite did not fix it: a long list is rebuilt, bad sentences are cut."""
         if problem.long_list:
             text = listing.as_option_lines(text, st, ctx.read_back | set(st.cart_ids))
-        if not problem.false_actions:
+        false = (*problem.false_actions, *problem.false_refusals)
+        if not false:
             return grounding.repair(text, problem)
-        # The claim goes and code says the truth, so the user does not think the change was made.
-        for claim in problem.false_actions:
+        # The claim goes and code says the truth, so the user knows where the cart stands.
+        for claim in false:
             text = text.replace(claim, "")
         rest = grounding.repair(text.strip(), problem) if text.strip() else ""
+        if ctx.acted:
+            return rest
         return f"{render.say('cart_unchanged', ctx.lang)}\n{rest}".strip()
 
     def _close_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
@@ -599,6 +705,8 @@ class Genie:
         res = await self._tools.call_tool(name, args)
         ms = round((time.monotonic() - started) * 1000)
         ctx.tool_calls.append(ToolRecord(name=name, args=shown, ok=res.ok, ms=ms))
+        if not res.ok:
+            ctx.errors.add(str(res.data.get("code", "")))
         await ctx.emit(ToolEnd(name=name, ok=res.ok, ms=ms, summary=summarise(name, res)))
         return res
 
@@ -619,6 +727,7 @@ class Genie:
         old = st.profile
         if old is not None and (old.diet, sorted(old.allergens), old.city) != (new.diet, sorted(new.allergens), new.city):
             st.forget_open_questions()
+            st.swap = st.pending_pick = None
         st.profile = new
 
     async def _refresh_cart(self, st: ConversationState) -> None:
@@ -629,6 +738,8 @@ class Genie:
             return
         known = st.cart_lines
         st.set_cart(res.data)
+        if st.swap is not None and not set(st.swap.old_ids) & st.cart_lines.keys():
+            st.swap = None  # the dish it was offered against is gone
         if st.cart_lines != known:
             st.cart_edited = True  # until a cart tool shows the model the new one
             _remember(st, res.data)
@@ -687,6 +798,9 @@ def _was_asked_what(st: ConversationState) -> bool:
 
 def _quick_replies(st: ConversationState, ctx: _Turn, options: list[OptionView]) -> list[QuickReply]:
     """After a preview that waits for a yes, or after options. Nothing after any other reply."""
+    pick = st.pending_pick
+    if pick is not None and pick.asked_turn == st.turn:
+        return edits.quick_picks(st, pick)
     pv = st.pending_preview
     if pv is not None:
         return quick.after_preview(st) if pv.shown_turn == st.turn else []
@@ -703,9 +817,27 @@ def _ask_what(st: ConversationState, ctx: _Turn, user_text: str) -> str:
     return question
 
 
+def _start_or_end_swap(st: ConversationState, ctx: _Turn, text: str) -> None:
+    """"Something else" with food in the cart: the next offered dish picked replaces it (D-42). Those
+    options are only shown, never added. "Also ..." means the user wants both."""
+    if edits.asks_other(text) and st.cart_lines:
+        st.swap = PendingSwap(old_ids=list(st.cart_lines))
+        ctx.show_only = True
+    elif edits.adds_too(text):
+        st.swap = None
+
+
+def _replaces(st: ConversationState, ctx: _Turn, args: dict[str, Any]) -> bool:
+    if st.swap is None or ctx.show_only or edits.adds_too(ctx.said):
+        return False
+    return args.get("dish_id") in st.swap.offered
+
+
 def _code_lines(st: ConversationState, ctx: _Turn, model_text: str) -> tuple[list[str], str]:
     """(the lines code puts above the model's words, those words without their own copy of them)."""
     said: list[str] = []
+    if ctx.done_line:
+        said.append(ctx.done_line)
     if ctx.no_usual:
         said.append(render.say("no_usual", ctx.lang))
         model_text = grounding.drop_sentences(model_text, _PAST_TALK)
@@ -761,6 +893,7 @@ def _forget_preview(st: ConversationState, ctx: _Turn) -> None:
 
 def _order_done(st: ConversationState) -> None:
     st.forget_open_questions()
+    st.swap = st.pending_pick = None
     st.limits = Limits()  # the order is done: its limits no longer apply (D-23)
     st.set_cart({})
     st.cart_edited = False
