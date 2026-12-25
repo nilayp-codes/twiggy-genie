@@ -260,12 +260,13 @@ class Genie:
             ctx.llm_calls.append(_record(result))
             st.messages.append(dict(result.assistant_message))
             if not result.tool_calls:
-                problem = self._audit(st, ctx, result.text)
+                draft = _backed(st, ctx, result.text)
+                problem = self._audit(st, ctx, draft)
                 if problem and not corrected:
                     corrected = True
                     st.messages.append({"role": "user", "content": grounding.correction_note(problem)})
                     continue
-                text = self._repaired(st, ctx, result.text, problem) if problem else result.text
+                text = self._repaired(st, ctx, draft, problem) if problem else draft
                 final = self._compose(st, ctx, text)
                 # The history keeps the model's words (ids included) plus a marker, not the rendered preview:
                 # a model that sees an old preview in its history copies that block into later replies.
@@ -806,6 +807,14 @@ def _code_asks(st: ConversationState, ctx: _Turn) -> bool:
 def _never_empty(st: ConversationState, ctx: _Turn) -> str:
     """What is left when every sentence of a reply was cut and code adds nothing of its own."""
     return "" if _code_asks(st, ctx) else render.say("what_food", ctx.lang)
+
+
+def _backed(st: ConversationState, ctx: _Turn, text: str) -> str:
+    """With no search this turn, a "best rated" sentence is cut here, without asking the model again."""
+    if ctx.searches or reading.asks_compare(ctx.said):
+        return text
+    kept = grounding.cut_superlatives(text)
+    return text if kept == text else kept or _never_empty(st, ctx)
 
 
 def _checked_cart(limits: Limits, res: ToolResult) -> str:

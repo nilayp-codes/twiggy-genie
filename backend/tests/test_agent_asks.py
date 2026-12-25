@@ -311,6 +311,50 @@ async def test_a_false_fastest_claim_is_rewritten_once_then_cut() -> None:
     assert "fastest" not in result.text and "Plain Dosa" in result.text and len(rig.llm.calls) == 3
 
 
+PICKED = "I picked Jeera Rice because it is the fastest option."
+
+
+@pytest.mark.parametrize(
+    "text, kept",
+    [
+        (PICKED + " Shall I?", "Shall I?"),
+        ("Yeh sabse jaldi aayega. Aur kuch?", "Aur kuch?"),
+        ("यह सबसे अच्छी रेटिंग वाली डिश है। और कुछ?", "और कुछ?"),
+        ("1. D0001 - best rated", "1. D0001"),
+        ("If you want the fastest, tell me.", "If you want the fastest, tell me."),
+    ],
+)  # fmt: skip
+def test_a_superlative_is_cut_from_a_reply_that_searched_nothing(text: str, kept: str) -> None:
+    assert grounding.cut_superlatives(text) == kept
+
+
+async def test_with_no_search_the_claim_goes_without_another_model_call() -> None:
+    rig = Rig(say("It is the highest-rated dosa here. Anything else?"))
+    result = await rig.say("thanks that looks fine to me")
+    assert result.text == "Anything else?" and len(rig.llm.calls) == 1
+
+
+async def test_a_reply_that_was_only_the_claim_leaves_the_preview_alone_under_it() -> None:
+    rig = Rig(call(("add_to_cart", {"dish_id": "D2710"})), call(("preview_order", {})), say(PICKED))
+    result = await rig.say("you pick the best one")
+    assert "fastest" not in result.text and result.text.startswith("Order preview") and len(rig.llm.calls) == 3
+
+
+async def test_and_with_no_preview_it_is_never_left_empty() -> None:
+    rig = Rig(say(PICKED))
+    result = await rig.say("you pick the best one please")
+    assert result.text == render.say("what_food") and len(rig.llm.calls) == 1
+
+
+@pytest.mark.parametrize(
+    "message", ["which one is the fastest?", "compare these two", "is it the best rated?", "sabse jaldi kaunsa aayega"]
+)
+async def test_asked_to_compare_the_claim_stays(message: str) -> None:
+    rig = Rig(say("The first one is the fastest."))
+    result = await rig.say(message)
+    assert result.text == "The first one is the fastest."
+
+
 # ---- 8. no dessert for a meal -----------------------------------------------------------------
 
 SWEET = {"id": "D0009", "name": "Gulab Jamun (Regular)", "price": 90, "rating": 4.9}

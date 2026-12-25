@@ -126,6 +126,18 @@ def asks_change(text: str) -> bool:
     return bool(_CHANGE.search(text))
 
 
+# "Which one is fastest?": the user asked to compare, so the answer may say which is.
+_COMPARE = re.compile(
+    r"\b(which|compare\w*|better|difference|kaun ?s[ai]|kon ?s[ai])\b|कौन|तुलना|"
+    r"\b(best|fastest|quickest|mildest|rated|rating)\b[^.!\n]*\?|\bwhat(?:'s| is)\b[^.!?\n]*\b(best|fastest|quickest|mildest)\b",
+    re.I,
+)
+
+
+def asks_compare(text: str) -> bool:
+    return bool(_COMPARE.search(text))
+
+
 _NOT = re.compile(r"\b(no|not|none|nothing|nahi|nahin|cannot|unavailable)\b|n't\b|नहीं", re.I)
 
 

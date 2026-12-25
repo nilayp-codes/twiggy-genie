@@ -206,6 +206,16 @@ def false_superlatives(
     return false
 
 
+def cut_superlatives(text: str) -> str:
+    """For a turn that searched nothing: no result backs "best rated", "fastest" or "mildest", so the
+    sentence goes (on an option line only the reason does)."""
+    for line in text.splitlines():
+        for claim in SENTENCE_END.split(line):
+            if not _NOT_A_CLAIM.search(claim) and any(words.search(claim) for words, _, _ in _SUPERLATIVES):
+                text = "\n".join(_cut_claim(kept, claim) for kept in text.splitlines()).strip()
+    return text
+
+
 # ---- "I changed your cart" ----------------------------------------------------------------------
 
 # Saying a change was MADE. The loop asks only when no cart or order tool succeeded in the turn.
