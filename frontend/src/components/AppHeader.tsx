@@ -10,7 +10,7 @@ import { signOut } from "@/lib/session";
 /** `compact` leaves only the mark on a phone (the name is still read out). */
 export function Logo({ compact = false }: { compact?: boolean }) {
   return (
-    <Link href="/" className="flex min-h-11 items-center gap-2 rounded-sm">
+    <Link href="/" className="flex min-h-11 min-w-11 items-center gap-2 rounded-sm">
       <LeafMark />
       <span className={`font-display text-xl font-bold whitespace-nowrap text-leaf-deep ${compact ? "max-sm:sr-only" : ""}`}>Twiggy Genie</span>
     </Link>

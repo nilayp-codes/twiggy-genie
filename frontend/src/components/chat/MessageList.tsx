@@ -35,25 +35,28 @@ export function MessageList({ state, cart, editing = false, ...actions }: Props)
   const newestList = state.items.findLast((item) => item.kind === "assistant" && hasOptions(item.text, item.options))?.key;
 
   return (
-    <div className="space-y-4">
-      {state.items.map((item) =>
-        item.kind === "update" ? (
-          <OrderUpdate key={item.key} item={item} />
-        ) : item.kind === "user" ? (
-          <p key={item.key} className={`ml-auto w-fit max-w-5/6 rounded-card rounded-br-sm bg-leaf px-4 py-2 break-words whitespace-pre-wrap text-on-leaf ${item.fresh ? "rise" : ""}`}>
-            <span className="sr-only">You: </span>{item.text}
+    // the status regions sit outside the spaced list: inside it they pushed space under the last reply
+    <>
+      <div className="space-y-4">
+        {state.items.map((item) =>
+          item.kind === "update" ? (
+            <OrderUpdate key={item.key} item={item} />
+          ) : item.kind === "user" ? (
+            <p key={item.key} className={`ml-auto w-fit max-w-5/6 rounded-card rounded-br-sm bg-leaf px-4 py-2 break-words whitespace-pre-wrap text-on-leaf ${item.fresh ? "rise" : ""}`}>
+              <span className="sr-only">You: </span>{item.text}
+            </p>
+          ) : (
+            <Reply key={item.key} item={item} waking={waking} preview={previewState(state, item.key, cart, editing)}
+              confirm={confirmState(state, item.key, cart, editing)} newest={item === last} idle={state.phase === "idle"}
+              pickable={item.key === newestList && state.phase === "idle"} {...actions} />
+          ),
+        )}
+        {state.phase === "recovering" && (
+          <p role="status" className="flex items-center gap-2 text-sm text-muted">
+            <Dots /> Waiting for your reply. Your message is not being sent again.
           </p>
-        ) : (
-          <Reply key={item.key} item={item} waking={waking} preview={previewState(state, item.key, cart, editing)}
-            confirm={confirmState(state, item.key, cart, editing)} newest={item === last} idle={state.phase === "idle"}
-            pickable={item.key === newestList && state.phase === "idle"} {...actions} />
-        ),
-      )}
-      {state.phase === "recovering" && (
-        <p role="status" className="flex items-center gap-2 text-sm text-muted">
-          <Dots /> Waiting for your reply. Your message is not being sent again.
-        </p>
-      )}
+        )}
+      </div>
       {/* Screen readers hear a reply once, when it is complete, not piece by piece. */}
       <p role="status" className="sr-only">
         {state.phase === "idle" && last?.kind === "assistant" ? onScreen(last.text) : ""}
@@ -62,6 +65,6 @@ export function MessageList({ state, cart, editing = false, ...actions }: Props)
       <p role="status" className="sr-only">
         {update ? `${update.text}. ${update.restaurant}` : ""}
       </p>
-    </div>
+    </>
   );
 }

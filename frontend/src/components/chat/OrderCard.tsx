@@ -26,7 +26,7 @@ export function Tracker({ status }: { status: string }) {
   const at = STEPS.findIndex(([name]) => name === status);
   if (at < 0) return null;
   return (
-    <ol aria-label="Order progress" className="mb-3 grid grid-cols-5 text-center text-xs">
+    <ol aria-label="Order progress" className="mb-3 grid grid-cols-5 text-center text-xs max-sm:-mx-3">
       {STEPS.map(([name, label], i) => (
         <li key={name} aria-current={i === at ? "step" : undefined} className="relative flex min-w-0 flex-col items-center gap-1">
           {i > 0 && (

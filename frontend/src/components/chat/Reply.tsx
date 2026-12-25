@@ -107,8 +107,9 @@ export function Reply({ item, preview, confirm, newest, idle, pickable, waking, 
             <Prose blocks={shown} caret={typing} active={pickable && done} onPick={onPick} />
           </div>
         )}
-        {/* Its space stays when the typing ends, so nothing below moves; a card takes its place. */}
-        {item.fresh && !reduced && !hasOrder && item.text && !(done && item.preview) && (
+        {/* Its space stays when the typing ends, so nothing below moves; a card or the quick replies
+            take its place. */}
+        {item.fresh && !reduced && !hasOrder && item.text && !(done && (item.preview || quick.length > 0)) && (
           <button type="button" onClick={showAll}
             className={`text-link relative block text-xs text-link after:absolute after:-inset-3.5 ${typing ? "" : "invisible"}`}>
             Show all

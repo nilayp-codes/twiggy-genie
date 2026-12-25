@@ -243,6 +243,18 @@ const optionsTurn = (quick: QuickReply[]): Action[] => [
 const replies = () => [...box.querySelectorAll("[aria-label='Quick replies'] button")] as HTMLButtonElement[];
 
 describe("quick replies", () => {
+  it("take the place kept for \"Show all\", so no gap is left above them", () => {
+    window.matchMedia = () => ({ matches: false, addEventListener: none, removeEventListener: none }) as unknown as MediaQueryList;
+    vi.useFakeTimers();
+    render();
+    run(...optionsTurn([{ label: "L1", message: "m" }]));
+    expect(byText("Show all")).toBeDefined(); // still typing
+    act(() => void vi.advanceTimersByTime(10_000));
+    expect(replies()).toHaveLength(1);
+    expect(byText("Show all")).toBeUndefined();
+    vi.useRealTimers();
+  });
+
   const six = [1, 2, 3, 4, 5, 6].map((n) => ({ label: `L${n}`, message: `message ${n}` }));
 
   it("are at most 4, and a tap sends the message, not the label", () => {
