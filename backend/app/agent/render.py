@@ -245,6 +245,26 @@ _TEXT: dict[str, dict[Lang, str]] = {
         "hinglish": "{old} ki jagah ab {name} ({id}) hai.",
         "hi": "{old} की जगह अब {name} ({id}) है।",
     },
+    "like_these": {
+        "en": "Close to {name}:",
+        "hinglish": "{name} jaise options:",
+        "hi": "{name} जैसे विकल्प:",
+    },
+    "other_these": {
+        "en": "Nothing close to {name} fits, so here is what else you can have:",
+        "hinglish": "{name} jaisa kuch nahi mila, par ye le sakte hain:",
+        "hi": "{name} जैसा कुछ नहीं मिला, पर ये ले सकते हैं:",
+    },
+    "pick_to_swap": {
+        "en": "Pick one and I will swap it in.",
+        "hinglish": "Koi ek chuniye, main badal doonga.",
+        "hi": "कोई एक चुनें, मैं बदल दूँगा।",
+    },
+    "nothing_else": {
+        "en": "I found no other dish that fits. Your cart is as it was.",
+        "hinglish": "Aur koi fit hone wali dish nahi mili. Cart waisa hi hai.",
+        "hi": "और कोई ठीक बैठने वाली डिश नहीं मिली। कार्ट वैसा ही है।",
+    },
     "already_in": {
         "en": "{name} ({id}) is already in your cart.",
         "hinglish": "{name} ({id}) pehle se cart mein hai.",

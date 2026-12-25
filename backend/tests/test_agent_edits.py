@@ -204,12 +204,23 @@ class TwoDishShop(FakeShop):
             }
         )  # fmt: skip
 
+    def _dish(self, key: str) -> dict[str, Any]:
+        name, price, _ = self.NAMES[key]
+        return {"id": key, "name": name, "price": price, "rating": 4.5, "eta_min": 31, "veg_type": "veg"}
+
+    def _get_menu(self, a: dict[str, Any]) -> ToolResult:
+        place = str(a["restaurant_id"])
+        card = {"id": place, "name": self.PLACES[place], "cuisine": "South Indian", "is_open": True}
+        dishes = [self._dish(k) for k, (_, _, where) in self.NAMES.items() if where == place]
+        return ToolResult.success({"restaurant": card, "dishes": dishes})
+
     def _search_restaurants(self, a: dict[str, Any]) -> ToolResult:
+        """Every dish but the cart's own two, one restaurant each, within max_price."""
         hits = [
-            {"id": place, "name": self.PLACES[place], "matching_dishes": [
-                {"id": k, "name": name, "price": price, "rating": 4.5, "eta_min": 31, "veg_type": "veg"}]}
+            {"id": place, "name": self.PLACES[place], "cuisine": "South Indian", "matching_dishes": [self._dish(k)]}
             for k, (name, price, place) in self.NAMES.items()
-            if k in a.get("only", ["D2712", "D0900"])
+            if k in ("D2712", "D0900") and price <= a.get("max_price", price)
+            and str(a.get("query", "")) in name.lower()
         ]  # fmt: skip
         return ToolResult.success({"total_matches": len(hits), "total_dishes": len(hits), "restaurants": hits, "hidden_count": 0})
 
@@ -243,14 +254,12 @@ async def test_a_yes_to_which_dish_places_nothing() -> None:
 
 # ---- "Something else" then another dish ----------------------------------------------------------
 
-SEARCH = (call(("search_restaurants", {})), say("Here are two:\n- D2712\n- D0900"))
-
-
 @pytest.mark.parametrize("pick", ["option 1", "1", "Masala Dosa", "masala dosa le lo"])
 async def test_the_pick_after_something_else_replaces_the_dish(pick: str) -> None:
-    rig, shop = shop_rig(*SEARCH, lines={"D2710": 2})
+    rig, shop = shop_rig(lines={"D2710": 2})
     listed = await rig.say("Show me something else")
-    assert shop.lines == {"D2710": 2} and [o.dish_id for o in listed.options] == ["D2712", "D0900"]
+    assert shop.lines == {"D2710": 2} and [o.dish_id for o in listed.options] == ["D2712", "D0900", "D2711"]
+    assert listed.llm_calls == []
     result = await rig.say(pick)
     assert result.llm_calls == [] and shop.lines == {"D2712": 2}  # same quantity, not next to it
     assert "I replaced Pav Bhaji (Special) with Masala Dosa." in result.text and "2 x Masala Dosa" in result.text
@@ -258,7 +267,7 @@ async def test_the_pick_after_something_else_replaces_the_dish(pick: str) -> Non
 
 
 async def test_a_dish_from_another_restaurant_replaces_the_only_dish() -> None:
-    rig, shop = shop_rig(*SEARCH, lines={"D2710": 1})
+    rig, shop = shop_rig(lines={"D2710": 1})
     await rig.say("Kuch aur dikhao")
     result = await rig.say("option 2")
     assert shop.lines == {"D0900": 1} and "ki jagah ab Veg Thali" in result.text
@@ -266,21 +275,21 @@ async def test_a_dish_from_another_restaurant_replaces_the_only_dish() -> None:
 
 
 async def test_the_model_adding_a_picked_dish_still_replaces() -> None:
-    rig, shop = shop_rig(*SEARCH, call(("add_to_cart", {"dish_id": "D2712"})), call(("preview_order", {})), say("Done."), lines={"D2710": 1})
+    rig, shop = shop_rig(call(("add_to_cart", {"dish_id": "D2712"})), call(("preview_order", {})), say("Done."), lines={"D2710": 1})
     await rig.say("Show me something else")
     await rig.say("the dosa sounds nice, I will have that")
     assert shop.lines == {"D2712": 1}
 
 
 async def test_also_add_keeps_both() -> None:
-    rig, shop = shop_rig(*SEARCH, call(("add_to_cart", {"dish_id": "D2712"})), call(("preview_order", {})), say("Added."), lines={"D2710": 1})
+    rig, shop = shop_rig(call(("add_to_cart", {"dish_id": "D2712"})), call(("preview_order", {})), say("Added."), lines={"D2710": 1})
     await rig.say("Show me something else")
     await rig.say("also add the masala dosa")
     assert shop.lines == {"D2710": 1, "D2712": 1} and rig.state.swap is None
 
 
 async def test_several_dishes_ask_which_to_replace() -> None:
-    rig, shop = shop_rig(*SEARCH, lines={"D2710": 1, "D2711": 2})
+    rig, shop = shop_rig(lines={"D2710": 1, "D2711": 2})
     await rig.say("Show me something else")
     asked = await rig.say("option 1")
     assert shop.lines == {"D2710": 1, "D2711": 2} and "Which dish should Masala Dosa replace?" in asked.text
@@ -290,7 +299,7 @@ async def test_several_dishes_ask_which_to_replace() -> None:
 
 async def test_the_model_cannot_add_next_to_several_dishes_either() -> None:
     add = call(("add_to_cart", {"dish_id": "D2712"}))
-    rig, shop = shop_rig(*SEARCH, add, call(("preview_order", {})), say("Shall I?"), lines={"D2710": 1, "D2711": 1})
+    rig, shop = shop_rig(add, call(("preview_order", {})), say("Shall I?"), lines={"D2710": 1, "D2711": 1})
     await rig.say("Show me something else")
     asked = await rig.say("I will have the dosa, that sounds nice")
     assert shop.lines == {"D2710": 1, "D2711": 1} and "preview_order" not in shop.names()
@@ -299,7 +308,7 @@ async def test_the_model_cannot_add_next_to_several_dishes_either() -> None:
 
 
 async def test_several_dishes_and_another_restaurant_needs_a_yes_to_replace_all() -> None:
-    rig, shop = shop_rig(*SEARCH, lines={"D2710": 1, "D2711": 1})
+    rig, shop = shop_rig(lines={"D2710": 1, "D2711": 1})
     await rig.say("Show me something else")
     asked = await rig.say("option 2")
     assert "Food Court 200" in asked.text and "Replace your whole cart" in asked.text and asked.quick == []
@@ -309,7 +318,7 @@ async def test_several_dishes_and_another_restaurant_needs_a_yes_to_replace_all(
 
 
 async def test_no_keeps_the_cart() -> None:
-    rig, shop = shop_rig(*SEARCH, lines={"D2710": 1})
+    rig, shop = shop_rig(lines={"D2710": 1})
     await rig.say("Show me something else")
     result = await rig.say("no")
     assert shop.lines == {"D2710": 1} and rig.state.swap is None and result.llm_calls == []

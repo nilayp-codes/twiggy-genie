@@ -23,7 +23,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, Field, ValidationError
 
-from app.agent import blocked, edits, gate, grounding, history, listing, quick, reading, render, script, usual
+from app.agent import blocked, edits, gate, grounding, history, listing, quick, reading, render, script, similar, usual
 from app.agent.budget import BudgetExceeded
 from app.agent.events import Done, Emit, PreviewShown, TextOut, ToolEnd, ToolStart, no_emit
 from app.agent.llm import LLMRequestError, LLMResult, LLMUnavailable
@@ -46,6 +46,7 @@ CANCEL_MARKER = "[The system then asked the user to confirm the cancellation.]"
 _COPIED_MARKER = re.compile(r"[ \t]*\[\s*The system [^\]]*\]")
 # Tools that are held back when the user only asked to see dishes ("options dikhao").
 SHOW_BLOCKED = CART_CHANGING | {"preview_order"}
+MAX_HITS = 50  # restaurants in one search: the tool's own maximum
 # A cart tool refused because of the profile: the user is told (blocked.py).
 PROFILE_CODES = frozenset({"ALLERGEN_CONFLICT", "DIET_CONFLICT"})
 NO_USUAL_NOTE = (
@@ -119,6 +120,7 @@ class _Turn:
     not_found: str | None = None  # a cuisine the user named that this city does not have
     language_note: str | None = None
     show_only: bool = False
+    wants_other: bool = False  # "something else" with food in the cart
     choice: bool = False
     allergens_asked: bool = False
     details_asked: bool = False
@@ -204,6 +206,8 @@ class Genie:
                 text, ended = await self._updated_order(st, ctx, user_text), "gate"
             elif edit is not None:
                 text, ended = await self._edit_turn(st, ctx, edit, user_text)
+            elif decision.kind == "model" and ctx.wants_other:
+                text, ended = await self._something_else(st, ctx, user_text), "gate"
             elif decision.kind == "model" and _was_asked_what(st) and ctx.surprise and (picks := await self._surprise(st, ctx, user_text)):
                 text, ended = picks, "gate"
             elif decision.kind == "model" and _is_vague(st, decision, user_text):
@@ -455,6 +459,35 @@ class Genie:
             return text, ended
         st.messages[-1]["content"] = f"{st.messages[-1]['content']}\n\n{PREVIEW_MARKER}"
         return f"{text}\n\n{ctx.preview_text}", ended
+
+    async def _something_else(self, st: ConversationState, ctx: _Turn, user_text: str) -> str:
+        """Code looks for dishes like the ones in the cart and lists them (D-43): no model is asked. An
+        older preview stops waiting, so a "yes" under the new list cannot place it."""
+        st.forget_open_questions()
+        menu = await self._call(ctx, "get_menu", {"restaurant_id": st.cart_restaurant_id})
+        wanted = _wanted(st, menu)
+        results = [menu, *[await self._search(ctx, wanted, query) for query in _like_searches(wanted)]]
+        pool = _pool(st, results)
+        # What was offered a moment ago is skipped, unless nothing else is alike.
+        again = replace(wanted, skip=frozenset(st.cart_lines))
+        picked, intro = similar.alike(pool, wanted) or similar.alike(pool, again), "like_these"
+        if not picked:
+            results.append(await self._search(ctx, wanted, {}))
+            pool += _pool(st, results[-1:])
+            picked, intro = similar.anything(pool, wanted) or similar.anything(pool, again), "other_these"
+        if not picked:
+            st.swap = None
+            failed = next((r for r in results if not r.ok), None)
+            words = render.render_error(failed.data) if failed else render.say("nothing_else", ctx.lang)
+            return self._code_reply(st, ctx, user_text, words)
+        ctx.searches.append(({c.dish_id for c in pool}, len(pool)))  # for the quick replies
+        return self._code_reply(st, ctx, user_text, _offer(st, ctx, intro, picked))
+
+    async def _search(self, ctx: _Turn, wanted: similar.Wanted, query: dict[str, Any]) -> ToolResult:
+        """A search within the user's limits. Not the model's search: it must not change those limits."""
+        limits = {"max_price": wanted.max_price, "max_eta_min": wanted.max_eta_min}
+        args = {**query, **{k: v for k, v in limits.items() if v is not None}, "limit": MAX_HITS}
+        return await self._call(ctx, "search_restaurants", args)
 
     def _code_reply(self, st: ConversationState, ctx: _Turn, user_text: str, words: str) -> str:
         """A reply written only by code: what the profile blocked, the line, and the preview if one was made."""
@@ -822,7 +855,7 @@ def _start_or_end_swap(st: ConversationState, ctx: _Turn, text: str) -> None:
     options are only shown, never added. "Also ..." means the user wants both."""
     if edits.asks_other(text) and st.cart_lines:
         st.swap = PendingSwap(old_ids=list(st.cart_lines))
-        ctx.show_only = True
+        ctx.wants_other = True
     elif edits.adds_too(text):
         st.swap = None
 
@@ -831,6 +864,45 @@ def _replaces(st: ConversationState, ctx: _Turn, args: dict[str, Any]) -> bool:
     if st.swap is None or ctx.show_only or edits.adds_too(ctx.said):
         return False
     return args.get("dish_id") in st.swap.offered
+
+
+def _wanted(st: ConversationState, menu: ToolResult) -> similar.Wanted:
+    """What a replacement must be like, and keep to. The menu of the cart's restaurant says its cuisine."""
+    cart = {k: st.dishes[k] for k in st.cart_lines if k in st.dishes}
+    lines = {k: st.cart_lines[k] for k in cart}
+    cap = similar.price_cap(st.limits.max_price, lines, {k: d.price for k, d in cart.items()})
+    return similar.Wanted(
+        names=[d.name for d in cart.values()], prices=[d.price for d in cart.values()] or [0],
+        veg=bool(cart) and all(d.veg_type == "veg" for d in cart.values()),
+        cuisine=str(menu.data["restaurant"].get("cuisine") or "") if menu.ok else "",
+        restaurant_id=st.cart_restaurant_id, skip=frozenset([*st.cart_lines, *st.offered_ids]),
+        max_price=None if cap is None else max(cap, 1), max_eta_min=st.limits.max_eta_min,
+        budget=st.profile.budget if st.profile else 0,
+    )  # fmt: skip
+
+
+def _like_searches(wanted: similar.Wanted) -> list[dict[str, Any]]:
+    """The same cuisine, then the same type of dish anywhere."""
+    by_cuisine = [{"cuisine": wanted.cuisine}] if wanted.cuisine else []
+    return by_cuisine + [{"query": word} for word in similar.search_words(wanted.names)]
+
+
+def _pool(st: ConversationState, results: list[ToolResult]) -> list[similar.Candidate]:
+    found: list[similar.Candidate] = []
+    for res in results:
+        if res.ok:
+            _remember(st, res.data)
+            found += similar.candidates(res.data)
+    return found
+
+
+def _offer(st: ConversationState, ctx: _Turn, intro: str, picked: list[str]) -> str:
+    """The list itself, written from the tools' facts like every option line."""
+    names = ", ".join(st.dishes[k].name for k in st.cart_lines if k in st.dishes)
+    words = "\n".join([render.say(intro, ctx.lang, name=names), *(f"- {key}" for key in picked)])
+    text, ctx.listed = listing.format_options(words, st)
+    st.shown_ids = list(ctx.listed)
+    return f"{text}\n{render.say('pick_to_swap', ctx.lang)}"
 
 
 def _code_lines(st: ConversationState, ctx: _Turn, model_text: str) -> tuple[list[str], str]:

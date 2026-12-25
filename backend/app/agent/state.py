@@ -101,6 +101,7 @@ class ConversationState(BaseModel):
     cart_lines: dict[str, int] = Field(default_factory=dict)  # the same with quantities
     cart_edited: bool = False  # changed outside this chat (the cart's buttons), and no cart tool has told the model yet
     cart_restaurant: str = ""  # name; a cart holds one restaurant
+    cart_restaurant_id: str = ""
 
     def set_cart(self, data: dict[str, Any]) -> None:
         """Take over what a cart result says."""
@@ -108,6 +109,7 @@ class ConversationState(BaseModel):
         self.cart_ids = list(self.cart_lines)
         self.cart_items = int(data.get("item_count", 0))
         self.cart_restaurant = str(data.get("restaurant_name") or "")
+        self.cart_restaurant_id = str(data.get("restaurant_id") or "")
 
     def forget_open_questions(self) -> None:
         """Nothing is waiting for a yes any more."""

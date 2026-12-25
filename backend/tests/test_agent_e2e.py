@@ -14,10 +14,11 @@ import uvicorn
 
 from app.agent.loop import Genie
 from app.agent.mcp_client import McpConnectionError, McpToolClient
+from app.agent import similar
 from app.agent.state import ConversationState
 from app.db import SessionLocal
 from app.main import create_app
-from app.models import Order
+from app.models import Dish, Order, Restaurant
 from tests.agent_fakes import ScriptedLLM, call, say
 
 pytestmark = pytest.mark.anyio
@@ -101,6 +102,27 @@ async def test_full_flow_over_http_search_preview_yes_place_then_cancel(live_url
     everything = json.dumps([c["messages"] for c in llm.calls]) + json.dumps([e.model_dump(mode="json") for e in events]) + json.dumps(t4.state.messages)
     assert token not in everything  # the bearer token never reaches a prompt, an event or the history
     assert token not in repr(tools)
+
+
+async def test_something_else_offers_dishes_like_the_cart_that_the_profile_allows(live_url: str) -> None:
+    token = new_token(live_url)
+    llm = ScriptedLLM(call(("search_restaurants", {"query": "masala dosa"})), pick_dish, call(("preview_order", {})), say("Here."))
+    async with McpToolClient(token, f"{live_url}/mcp") as tools:
+        genie = Genie(llm, tools)
+        first = await genie.run_turn(ConversationState(), "two masala dosas")
+        cart = dict(first.state.cart_lines)
+        other = await genie.run_turn(first.state, "Show me something else")  # no step is scripted: no model
+    assert other.llm_calls == [] and other.state.cart_lines == cart and other.options
+    with SessionLocal() as db:
+        replaced = db.get(Dish, next(iter(cart)))
+        assert replaced is not None
+        cuisine = db.get_one(Restaurant, replaced.restaurant_id).cuisine
+        for option in other.options:
+            dish = db.get_one(Dish, option.dish_id)
+            assert "peanut" not in dish.allergens and dish.veg_type == "veg"
+            assert similar.plain_name(dish.name) != similar.plain_name(replaced.name)
+            same_kind = similar.kinds_of(dish.name) & similar.kinds_of(replaced.name)
+            assert same_kind or db.get_one(Restaurant, dish.restaurant_id).cuisine == cuisine
 
 
 async def test_a_bad_token_is_one_clear_error_that_does_not_contain_the_token(live_url: str) -> None:
