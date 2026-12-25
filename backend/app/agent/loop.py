@@ -110,6 +110,7 @@ class _Turn:
     cancel_text: str | None = None
     ask_text: str | None = None  # "which dish should it replace?", asked while the model was working
     errors: set[str] = field(default_factory=set)  # error codes the tools returned
+    came_up_empty: bool = False  # a lookup found nothing, or the place only in another city
     done_line: str | None = None  # a change code made before the model got the message
     done_note: str | None = None  # the same, for the model
     placed_order_id: str | None = None
@@ -693,10 +694,7 @@ class Genie:
 
     def _audit(self, st: ConversationState, ctx: _Turn, text: str) -> grounding.Problem:
         """Is the model's final text grounded in what the tools returned? (an empty reply is fine when the code adds a question)"""
-        pv = st.pending_preview
-        preview_open = pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)
-        code_question = preview_open or bool(ctx.cancel_text) or bool(ctx.ask_text)
-        problem = grounding.check(text, st.seen_dish_ids, st.seen_dish_names, expect_text=not code_question)
+        problem = grounding.check(text, st.seen_dish_ids, st.seen_dish_names, expect_text=not _code_asks(st, ctx))
         searched = set().union(*(ids for ids, _ in ctx.searches))
         on_screen = set(st.shown_ids) | set(st.cart_ids)
         claims = grounding.false_price_claims(text, st.dishes, on_screen, searched)
@@ -704,7 +702,8 @@ class Genie:
         long_list = listing.too_many(text, st, ctx.read_back | set(st.cart_ids))
         stray = script.stray_words(text, ctx.lang)
         acts = () if ctx.acted else tuple(grounding.false_actions(text))
-        refusals = tuple(grounding.false_refusals(text, ctx.errors))
+        nothing_there = ctx.came_up_empty or not st.cart_lines
+        refusals = tuple(grounding.false_refusals(text, ctx.errors, nothing_there=nothing_there))
         return replace(
             problem, false_claims=tuple(dict.fromkeys(claims)), long_list=long_list, stray_script=stray,
             false_actions=acts, false_refusals=refusals,
@@ -717,13 +716,13 @@ class Genie:
         false = (*problem.false_actions, *problem.false_refusals)
         if not false:
             return grounding.repair(text, problem)
-        # The claim goes and code says the truth, so the user knows where the cart stands.
+        # The claim goes. If a change was asked for and none was made, code says so.
         for claim in false:
             text = text.replace(claim, "")
         rest = grounding.repair(text.strip(), problem) if text.strip() else ""
-        if ctx.acted:
-            return rest
-        return f"{render.say('cart_unchanged', ctx.lang)}\n{rest}".strip()
+        if not ctx.acted and reading.asks_change(ctx.said):
+            return f"{render.say('cart_unchanged', ctx.lang)}\n{rest}".strip()
+        return rest or _never_empty(st, ctx)
 
     def _close_turn(self, st: ConversationState, ctx: _Turn, text: str) -> str:
         """End a turn without a last model reply: keep the history valid and show any preview opened this turn."""
@@ -740,6 +739,7 @@ class Genie:
         ctx.tool_calls.append(ToolRecord(name=name, args=shown, ok=res.ok, ms=ms))
         if not res.ok:
             ctx.errors.add(str(res.data.get("code", "")))
+        ctx.came_up_empty = ctx.came_up_empty or (res.ok and _found_nothing(name, res.data))
         await ctx.emit(ToolEnd(name=name, ok=res.ok, ms=ms, summary=summarise(name, res)))
         return res
 
@@ -785,6 +785,27 @@ class Genie:
             completion_tokens=sum(c.completion_tokens for c in calls), cost_usd=sum(c.cost_usd for c in calls),
             latency_ms=sum(c.latency_ms for c in calls),
         )  # fmt: skip
+
+
+def _found_nothing(name: str, data: dict[str, Any]) -> bool:
+    """A lookup with no dish to show for it, or a restaurant name that is not in the user's city."""
+    if name == "find_restaurant":
+        return not data.get("exact")
+    if name == "search_restaurants":
+        return data.get("total_matches") == 0
+    return name == "get_menu" and not data.get("dishes")
+
+
+def _code_asks(st: ConversationState, ctx: _Turn) -> bool:
+    """Will code add a question of its own under the model's words? Then those words may be empty."""
+    pv = st.pending_preview
+    preview_open = pv is not None and pv.shown_turn == st.turn and bool(ctx.preview_text)
+    return preview_open or bool(ctx.cancel_text) or bool(ctx.ask_text)
+
+
+def _never_empty(st: ConversationState, ctx: _Turn) -> str:
+    """What is left when every sentence of a reply was cut and code adds nothing of its own."""
+    return "" if _code_asks(st, ctx) else render.say("what_food", ctx.lang)
 
 
 def _checked_cart(limits: Limits, res: ToolResult) -> str:

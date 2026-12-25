@@ -236,13 +236,18 @@ _LIMIT_CLAIM = re.compile(
     r"ज़्यादा से ज़्यादा (?!50\b)\d+|(?:क्वांटिटी|मात्रा)[^।.!?]*सीमा",
     re.I,
 )
-_NOT_ALLOWED = re.compile(
-    r"\bnot allowed\b|\bisn't allowed\b|\ballow(?:ed)? (?:nahi|nahin)\b|\b(?:nahi|nahin) allow|अनुमति नहीं|"
-    r"(?:\b(?:not possible|cannot|can't|unable to|possible (?:nahi|nahin))\b|संभव नहीं|मुमकिन नहीं|नहीं (?:हो|कर) सकत)",
-    re.I,
+_SURELY_NOT_ALLOWED = re.compile(
+    r"\bnot allowed\b|\bisn't allowed\b|\ballow(?:ed)? (?:nahi|nahin)\b|\b(?:nahi|nahin) allow|अनुमति नहीं", re.I
 )
-_SURELY_NOT_ALLOWED = re.compile(r"allow|अनुमति", re.I)  # the rest needs a word about the cart or an amount
-_ABOUT_CART = re.compile(r"\b(?:quantity|add|order|cart|change|update|increase|itn[aie]|plates?)\b|क्वांटिटी|मात्रा|इतन|प्लेट|कार्ट|\d", re.I)
+# A plain "cannot" is often true ("it is in Delhi, so you cannot order"): it needs more to be flagged.
+_CANNOT = re.compile(
+    r"\b(?:not possible|cannot|can't|unable to|possible (?:nahi|nahin))\b|संभव नहीं|मुमकिन नहीं|नहीं (?:हो|कर) सकत", re.I
+)
+_AMOUNT = re.compile(r"\b(?:quantity|itn[aie]|plates?|portions?)\b|क्वांटिटी|मात्रा|इतन|प्लेट|\d", re.I)
+# Digits that are not an amount: a restaurant's name ("Dosa Cafe 21": all 120 have this shape, and one
+# that does not exist is written the same way), a dish id and a price.
+_NOT_AN_AMOUNT = re.compile(r"\b(?:[A-Z][a-z]+ ){2}\d{1,3}\b|\bD\d{4}\b|(?:\b[Rr]s\.?|₹)\s?\d[\d,]*")
+_ABOUT_CART = re.compile(r"\b(?:add|order|cart|change|update|increase)\b|कार्ट", re.I)
 # Things that really can be refused without a tool error: the address, the profile, a closed place, the yes.
 _OTHER_REFUSAL = re.compile(
     r"address|allerg|profile|\bdiet\b|veg|jain|cancel|closed|\bband\b|\bcity\b|confirm|\byes\b|haan|without|\bmin(?:ute)?s?\b|budget|price|"
@@ -251,19 +256,23 @@ _OTHER_REFUSAL = re.compile(
 )
 
 
-def _refuses(sentence: str, failed: set[str]) -> bool:
+def _refuses(sentence: str, failed: set[str], nothing_there: bool) -> bool:
     if "INVALID_QUANTITY" not in failed and _LIMIT_CLAIM.search(sentence):
         return True
-    found = _NOT_ALLOWED.search(sentence)
-    if not found or failed or _OTHER_REFUSAL.search(sentence):
+    surely = _SURELY_NOT_ALLOWED.search(sentence)
+    if not (surely or _CANNOT.search(sentence)) or failed or _OTHER_REFUSAL.search(sentence):
         return False
-    return bool(_SURELY_NOT_ALLOWED.search(found.group()) or _ABOUT_CART.search(sentence))
+    if surely or _AMOUNT.search(_NOT_AN_AMOUNT.sub(" ", sentence)):
+        return True
+    return not nothing_there and bool(_ABOUT_CART.search(sentence))
 
 
-def false_refusals(text: str, failed: set[str]) -> list[str]:
+def false_refusals(text: str, failed: set[str], *, nothing_there: bool = False) -> list[str]:
     """Sentences saying something is not allowed, not possible or limited, that no tool error in this turn
-    explains. `failed`: the error codes the tools returned."""
-    return [s for line in text.splitlines() for s in SENTENCE_END.split(line) if _refuses(s, failed)]
+    explains. `failed`: the error codes the tools returned. `nothing_there`: a lookup came up empty, or
+    the cart is empty, so "you cannot order that" (with no amount in it) is true."""
+    sentences = [s for line in text.splitlines() for s in SENTENCE_END.split(line)]
+    return [s for s in sentences if _refuses(s, failed, nothing_there)]
 
 
 def _cut_claim(line: str, claim: str) -> str:

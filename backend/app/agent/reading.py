@@ -112,6 +112,20 @@ def wants_order(text: str) -> bool:
     return bool(_ORDER.search(text))
 
 
+# Asking for the cart to change. Only then is "I have not changed your cart" worth saying.
+_CHANGE = re.compile(
+    r"\b(order|add|mangao|mangwao|manga do|mangwa do|bhej|bhejo|le lo|lelo|de do|dedo|kar do|kardo|kar dijiye|karo|"
+    r"daal do|dal do|rakh do|swap|change|replace|remove|delete|increase|reduce|update|double|instead|quantity|qty|"
+    r"make (?:it|that|them|this)|one more|ek aur|\d+ (?:plates?|portions?)|hatao|hata do|hatado|nikal do|nikaal do|badlo|badal)\b|"
+    r"ऑर्डर|मंगा|कर दो|कर दीजिए|भेज|हटा|बदल|जोड़|ले लो|दे दो",
+    re.I,
+)
+
+
+def asks_change(text: str) -> bool:
+    return bool(_CHANGE.search(text))
+
+
 _NOT = re.compile(r"\b(no|not|none|nothing|nahi|nahin|cannot|unavailable)\b|n't\b|नहीं", re.I)
 
 
