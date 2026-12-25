@@ -89,6 +89,14 @@ describe("an order in the list", () => {
     expect(again).toHaveBeenCalledWith(MESSAGE);
   });
 
+  it("marks each dish veg, egg or non-veg, in words for a screen reader", () => {
+    const item = { ...ITEM, veg_type: "nonveg" as const };
+    render(<OrderRow order={{ ...past("DELIVERED"), items: [item] }} onAgain={() => undefined} />);
+    expect(box.querySelector("li span[title='Non-veg'] .sr-only")!.textContent).toBe("Non-veg: ");
+    render(<EmptyChat profile={PROFILE} usual={{ kind: "usual", order: { restaurant_name: "Chaat Hub 1", items: [item], total: 686, message: MESSAGE } }} onPick={() => undefined} />);
+    expect(box.querySelector("span[title='Non-veg']")).not.toBeNull();
+  });
+
   it("shows the progress and the wait of one still on its way", () => {
     render(<OrderRow order={past("PREPARING")} onAgain={() => undefined} />);
     expect(box.querySelector('[aria-label="Order progress"]')).not.toBeNull();

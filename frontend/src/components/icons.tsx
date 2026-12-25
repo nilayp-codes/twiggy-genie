@@ -29,6 +29,8 @@ export const CrossIcon = (p: Props) => <Icon {...p}><path d="M6 6l12 12M18 6L6 1
 /** The tick of a placed order. pathLength 1 lets CSS draw it (globals.css, .draw). */
 export const PlacedTick = ({ className }: Props) => <Icon className={className}><path pathLength={1} d="M5 12.5l4.5 4.5L19 7" /></Icon>;
 export const PlusIcon = (p: Props) => <Icon {...p}><path d="M12 5v14M5 12h14" /></Icon>;
+export const MinusIcon = (p: Props) => <Icon {...p}><path d="M5 12h14" /></Icon>;
+export const TrashIcon = (p: Props) => <Icon {...p}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" /></Icon>;
 export const ChatsIcon = (p: Props) => <Icon {...p}><path d="M4 6h16M4 12h16M4 18h10" /></Icon>;
 export const ChevronIcon = (p: Props) => <Icon {...p}><path d="M9 6l6 6-6 6" /></Icon>;
 export const BagIcon = (p: Props) => <Icon {...p}><path d="M6 8h12l-1 12H7L6 8zM9 8V6a3 3 0 016 0v2" /></Icon>;

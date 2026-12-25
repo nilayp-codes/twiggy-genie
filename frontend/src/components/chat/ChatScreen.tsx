@@ -6,7 +6,7 @@
 import { useRef, useState } from "react";
 
 import { AppHeader } from "@/components/AppHeader";
-import { CartPanel, cartSummary } from "@/components/chat/CartPanel";
+import { CartPanel, cartSummary, type CartPanelProps } from "@/components/chat/CartPanel";
 import { Composer } from "@/components/chat/Composer";
 import { ConversationList } from "@/components/chat/ConversationList";
 import { EmptyChat } from "@/components/chat/EmptyChat";
@@ -16,10 +16,10 @@ import { BagIcon, ChatsIcon, CrossIcon } from "@/components/icons";
 import { Modal } from "@/components/Modal";
 import { useCartChanges, useSignedIn, useSlow, useStickToBottom } from "@/lib/hooks";
 import { useChat } from "@/lib/useChat";
-import type { Cart } from "@/lib/types";
 import { onScreen } from "@/lib/reply";
 
-function CartOnPhone({ cart, failed, limit }: { cart: Cart | null; failed: boolean; limit: number | null }) {
+function CartOnPhone(panel: CartPanelProps) {
+  const { cart } = panel;
   const [open, setOpen] = useState(false);
   const changes = useCartChanges(cart);
   return (
@@ -37,12 +37,18 @@ function CartOnPhone({ cart, failed, limit }: { cart: Cart | null; failed: boole
               <CrossIcon />
             </button>
           </div>
-          <CartPanel cart={cart} failed={failed} limit={limit} />
+          <CartPanel {...panel} />
         </div>
       </Modal>
     </div>
   );
 }
+
+/** What both copies of the cart panel are given. */
+const panelProps = (chat: ReturnType<typeof useChat>): CartPanelProps => ({
+  cart: chat.cart, failed: chat.failed.cart, limit: chat.state.priceLimit, writer: chat.writer, writes: chat.writes,
+  busy: chat.state.phase !== "idle",
+});
 
 function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
   const input = useRef<HTMLTextAreaElement>(null);
@@ -70,8 +76,8 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
           {!opening && state.items.length === 0 && (
             <EmptyChat profile={chat.profile} usual={chat.usual} onPick={(text) => { box.current?.focus(); submit(text); }} />
           )}
-          <MessageList state={state} cart={chat.cart} onYes={() => submit("yes")} onPick={submit} onChange={() => input.current?.focus()}
-            onNo={no} onOrderStatus={chat.noteOrder} />
+          <MessageList state={state} cart={chat.cart} editing={chat.writes.target.size > 0} onYes={() => submit("yes")}
+            onPick={submit} onChange={() => input.current?.focus()} onNo={no} onOrderStatus={chat.noteOrder} />
         </div>
       </div>
       {/* reserves the same gutter as the messages; py-2 keeps the focus ring from being clipped */}
@@ -87,7 +93,7 @@ function ChatColumn({ chat }: { chat: ReturnType<typeof useChat> }) {
             busy={busy} profile={chat.profile} inputRef={input} />
         </div>
       </div>
-      <CartOnPhone cart={chat.cart} failed={chat.failed.cart} limit={state.priceLimit} />
+      <CartOnPhone {...panelProps(chat)} />
     </main>
   );
 }
@@ -117,7 +123,7 @@ export function ChatScreen() {
         {/* tabIndex 0: a long cart scrolls, and a keyboard must be able to reach it to scroll */}
         <aside aria-labelledby="cart-title" tabIndex={0} className="w-72 shrink-0 overflow-y-auto border-l border-line bg-card p-4 max-md:hidden">
           <h2 id="cart-title" className="mb-3 text-xl font-bold">Your cart</h2>
-          <CartPanel cart={chat.cart} failed={chat.failed.cart} limit={chat.state.priceLimit} />
+          <CartPanel {...panelProps(chat)} />
         </aside>
       </div>
       <Modal open={drawer} onClose={() => setDrawer(false)} label="Your chats" className="drawer">

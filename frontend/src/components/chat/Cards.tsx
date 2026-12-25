@@ -4,25 +4,25 @@
 
 import { useRef } from "react";
 
-import type { CartChanges } from "@/lib/cartChanges";
+import { VegMark } from "@/components/VegMark";
+import type { Answer } from "@/lib/chatState";
 import { onScreen } from "@/lib/reply";
 import type { CartItem, PreviewCardData } from "@/lib/types";
 import { allergenLine, rupees } from "@/lib/words";
 
-export function ItemList({ items, changes }: { items: CartItem[]; changes?: CartChanges }) {
+export function ItemList({ items }: { items: CartItem[] }) {
   return (
     <ul className="space-y-1">
-      {items.map((item) => {
-        const changed = changes?.lines.has(item.dish_id) ?? false;
-        return (
-          // a new key replays the highlight when the same line changes again
-          <li key={changed ? `${item.dish_id}-${changes!.version}` : item.dish_id} className={`flex items-baseline gap-2 ${changed ? "flash" : ""}`}>
-            <span className="shrink-0 font-bold">{item.qty} ×</span>
-            <span className="min-w-0 flex-1 break-words">{item.name}</span>
-            <span className="shrink-0 tabular-nums">{rupees(item.line_total)}</span>
-          </li>
-        );
-      })}
+      {items.map((item) => (
+        <li key={item.dish_id} className="flex items-baseline gap-2">
+          <span className="shrink-0 font-bold">{item.qty} ×</span>
+          <span className="min-w-0 flex-1 break-words">
+            <VegMark type={item.veg_type} />
+            {item.name}
+          </span>
+          <span className="shrink-0 tabular-nums">{rupees(item.line_total)}</span>
+        </li>
+      ))}
     </ul>
   );
 }
@@ -53,17 +53,28 @@ export function Totals({ total, eta, left, address }: TotalsProps) {
   );
 }
 
-type PreviewProps = { data: PreviewCardData; open: boolean; fresh: boolean; onYes: () => void; onChange: () => void };
+/** The one thing to offer when the cart is no longer what was shown. The message is previewed by code. */
+export const UPDATED_ORDER = "See updated order";
 
-export function PreviewCard({ data, open, fresh, onYes, onChange }: PreviewProps) {
+type PreviewProps = {
+  data: PreviewCardData;
+  answer: Answer;
+  fresh: boolean;
+  onYes: () => void;
+  onChange: () => void;
+  onRefresh: () => void;
+};
+
+export function PreviewCard({ data, answer, fresh, onYes, onChange, onRefresh }: PreviewProps) {
   const { preview, notes } = data;
   const warnings = [...notes, ...preview.warnings];
   const contains = allergenLine(preview.allergens);
+  const open = answer === "open";
   const card = useRef<HTMLDivElement>(null);
   // The buttons go away once pressed: focus stays on the card instead of falling back to the page.
-  const yes = () => {
+  const press = (send: () => void) => () => {
     card.current?.focus();
-    onYes();
+    send();
   };
   return (
     <div ref={card} tabIndex={-1} role="group" aria-label="Order preview" className={`card overflow-hidden ${fresh ? "slide-up" : ""} ${open ? "border-leaf shadow-raised" : ""}`}>
@@ -83,14 +94,19 @@ export function PreviewCard({ data, open, fresh, onYes, onChange }: PreviewProps
         {preview.needs_high_value_confirmation && (
           <p className="notice mt-3">Above ₹2,000: Genie will ask once more before placing it.</p>
         )}
-        {open ? (
+        {open && (
           <div className="mt-4 grid gap-2 sm:grid-cols-2">
-            <button type="button" className="btn-primary" onClick={yes}>Yes, place order</button>
+            <button type="button" className="btn-primary" onClick={press(onYes)}>Yes, place order</button>
             <button type="button" className="btn-secondary" onClick={onChange}>Change something</button>
           </div>
-        ) : (
-          <p className="mt-3 text-sm text-muted">This preview is closed.</p>
         )}
+        {answer === "changed" && (
+          <div className="mt-4">
+            <p role="status" className="mb-2 text-sm text-muted">Your cart changed, so this preview is closed.</p>
+            <button type="button" className="btn-primary w-full" onClick={press(onRefresh)}>{UPDATED_ORDER}</button>
+          </div>
+        )}
+        {answer === "closed" && <p className="mt-3 text-sm text-muted">This preview is closed.</p>}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { emptyChat, isOpenPreview, NO_REPLY_TEXT, reducer, toAction, type Action, type AssistantItem, type ChatState } from "./chatState";
+import { emptyChat, previewState, NO_REPLY_TEXT, reducer, toAction, type Action, type AssistantItem, type ChatState } from "./chatState";
 import { conversation, message, PREVIEW } from "./testData";
 import type { CartItem } from "./types";
 
@@ -99,15 +99,15 @@ describe("which preview can be answered", () => {
   const previewed = run(streaming, event("preview", PREVIEW), event("done"));
 
   it("only the last message, and only when no turn is running", () => {
-    expect(isOpenPreview(previewed, "a1", null)).toBe(true);
-    expect(isOpenPreview(run(streaming, event("preview", PREVIEW)), "a1", null)).toBe(false);
+    expect(previewState(previewed, "a1", null)).toBe("open");
+    expect(previewState(run(streaming, event("preview", PREVIEW)), "a1", null)).toBe("closed");
     const next = run(previewed, { type: "send", text: "yes but two" }, event("done"));
-    expect(isOpenPreview(next, "a1", null)).toBe(false);
+    expect(previewState(next, "a1", null)).toBe("closed");
   });
 
   it("an older preview stays closed when a newer one is shown", () => {
     const two = run(previewed, { type: "send", text: "make it two" }, event("preview", PREVIEW), event("done"));
-    expect([isOpenPreview(two, "a1", null), isOpenPreview(two, "a2", null)]).toEqual([false, true]);
+    expect([previewState(two, "a1", null), previewState(two, "a2", null)]).toEqual(["closed", "open"]);
   });
 
   it("closes when the cart no longer holds what it lists", () => {
@@ -116,9 +116,15 @@ describe("which preview can be answered", () => {
       subtotal: 0, eta_min: null, warnings: [],
     });
     const [dosa] = PREVIEW.preview.items;
-    expect(isOpenPreview(previewed, "a1", cart([dosa!]))).toBe(true);
-    expect(isOpenPreview(previewed, "a1", cart([]))).toBe(false); // a new allergy emptied it
-    expect(isOpenPreview(previewed, "a1", cart([{ ...dosa!, qty: 2 }]))).toBe(false); // changed elsewhere
+    expect(previewState(previewed, "a1", cart([dosa!]))).toBe("open");
+    expect(previewState(previewed, "a1", cart([]))).toBe("closed"); // a new allergy emptied it
+    expect(previewState(previewed, "a1", cart([{ ...dosa!, qty: 2 }]))).toBe("changed"); // changed elsewhere
+  });
+
+  it("is not open while a change to the cart is on its way", () => {
+    const same = { restaurant_id: "R001", restaurant_name: "Dosa Corner", items: PREVIEW.preview.items, item_count: 1, subtotal: 343, eta_min: 31, warnings: [] };
+    expect(previewState(previewed, "a1", same, true)).toBe("changed");
+    expect(previewState(previewed, "a1", { ...same, items: [], item_count: 0 }, true)).toBe("changed");
   });
 });
 
@@ -170,7 +176,7 @@ describe("order lines", () => {
     expect(answer).toMatchObject({ text: "Sure.", live: false });
     const later = run(writing, status("PREPARING"));
     expect(later.items.at(-1)!.kind).toBe("update");
-    expect(isOpenPreview(later, answer.key, null)).toBe(true);
+    expect(previewState(later, answer.key, null)).toBe("open");
     const refused = run(placed, { type: "send", text: "more" }, status("ACCEPTED"), { type: "rejected", notice: "Too fast." });
     expect(refused.items.map((i) => i.kind)).toEqual(["user", "assistant", "update"]);
   });

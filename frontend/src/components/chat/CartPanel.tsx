@@ -1,32 +1,47 @@
 "use client";
 
-// The cart as the server last reported it. Changes are made by asking Genie.
+// The cart as the server last reported it, with buttons on each line. Asking Genie works too.
 
-import { ItemList } from "@/components/chat/Cards";
+import { CartLines } from "@/components/chat/CartLines";
+import type { CartWriter, CartWrites } from "@/lib/cartWriter";
 import { useCartChanges } from "@/lib/hooks";
 import type { Cart } from "@/lib/types";
 import { cartWarnings, inRupees, rupees } from "@/lib/words";
 
-type Props = { cart: Cart | null; failed: boolean; limit: number | null };
+export type CartPanelProps = {
+  cart: Cart | null;
+  failed: boolean;
+  limit: number | null; // the budget stated in this chat, if there is one
+  writer: CartWriter;
+  writes: CartWrites;
+  busy: boolean; // a chat turn is running, and may change the cart itself
+};
 
-/** `limit` is the budget stated in this chat, if there is one. */
-export function CartPanel({ cart, failed, limit }: Props) {
+export function CartPanel({ cart, failed, limit, writer, writes, busy }: CartPanelProps) {
   const changes = useCartChanges(cart);
   if (!cart) {
     const text = failed ? "Could not load your cart. Reload the page to try again." : "Loading your cart…";
     return <p role="status" className="text-sm text-muted">{text}</p>;
   }
-  if (cart.items.length === 0) {
-    return <p className="text-sm text-muted">Your cart is empty. Ask Genie for something and it will show up here.</p>;
+  const empty = cart.items.length === 0;
+  const lines = <CartLines cart={cart} writer={writer} writes={writes} busy={busy} changes={changes} />;
+  if (empty) {
+    return (
+      <div>
+        {writes.removed.length > 0 && <div className="mb-3">{lines}</div>}
+        <p className="text-sm text-muted">Your cart is empty. Ask Genie for something and it will show up here.</p>
+      </div>
+    );
   }
+  const saving = writes.target.size > 0;
   const warnings = cartWarnings(cart.warnings, cart.subtotal, limit);
   return (
     <div>
       <p className="mb-2 font-bold break-words">{cart.restaurant_name}</p>
-      <ItemList items={cart.items} changes={changes} />
-      <div className="mt-3 flex items-baseline justify-between border-t border-dashed border-line pt-3">
+      {lines}
+      <div className="mt-1 flex items-baseline justify-between border-t border-dashed border-line pt-3">
         <span className="text-muted">Subtotal</span>
-        <span key={changes.version} className={`text-lg font-bold tabular-nums ${changes.total ? "flash" : ""}`}>{rupees(cart.subtotal)}</span>
+        <span key={changes.version} className={`text-lg font-bold tabular-nums ${saving ? "text-muted" : ""} ${changes.total ? "flash" : ""}`}>{rupees(cart.subtotal)}</span>
       </div>
       {cart.eta_min !== null && <p className="text-sm text-muted">Delivery in about {cart.eta_min} min</p>}
       {warnings.length > 0 && (
@@ -34,7 +49,7 @@ export function CartPanel({ cart, failed, limit }: Props) {
           {warnings.map((warning) => <li key={warning}>{inRupees(warning)}</li>)}
         </ul>
       )}
-      <p className="mt-3 text-sm text-muted">To change it, just tell Genie: &ldquo;make it two&rdquo;.</p>
+      <p className="mt-3 text-sm text-muted">Or just tell Genie: &ldquo;make it two&rdquo;.</p>
     </div>
   );
 }

@@ -3,7 +3,7 @@
 
 import { orderLine, toLang, type Lang } from "./orderLines";
 import type { SseEvent } from "./sse";
-import type { Cart, CartItem, Conversation, Message, Order, PreviewCardData } from "./types";
+import type { Cart, CartItem, Conversation, Message, OptionData, Order, PreviewCardData, QuickReply } from "./types";
 
 export type Step = {
   name: string;
@@ -24,6 +24,8 @@ export type AssistantItem = {
   steps: Step[];
   preview: PreviewCardData | null;
   confirmTotal: number | null; // asked for the second "yes" on this amount (above ₹2,000)
+  options: OptionData[]; // the dishes offered, for the rows; none in older saved chats
+  quick: QuickReply[];
   orders: Order[]; // sent live by the server
   orderIds: string[]; // from a saved trace: the card is fetched
   live: boolean; // the reply is still being written
@@ -69,7 +71,10 @@ export const NO_REPLY_TEXT =
   "That message got no reply. Check your cart and orders before sending it again.";
 
 function assistant(key: string, patch: Partial<AssistantItem> = {}): AssistantItem {
-  return { kind: "assistant", key, text: "", steps: [], preview: null, confirmTotal: null, orders: [], orderIds: [], live: false, fresh: false, problem: null, ...patch };
+  return {
+    kind: "assistant", key, text: "", steps: [], preview: null, confirmTotal: null, options: [], quick: [], orders: [],
+    orderIds: [], live: false, fresh: false, problem: null, ...patch,
+  };
 }
 
 export function fromMessage(message: Message): Item {
@@ -83,6 +88,7 @@ export function fromMessage(message: Message): Item {
   }));
   return assistant(key, {
     text: message.text, steps, preview: message.preview, confirmTotal: message.confirm_total ?? null, orderIds,
+    options: message.options ?? [], quick: message.quick ?? [],
   });
 }
 
@@ -139,6 +145,10 @@ function onEvent(state: ChatState, event: string, data: Record<string, unknown>)
       return editReply(state, () => ({ preview: data as unknown as PreviewCardData }));
     case "confirm":
       return editReply(state, () => ({ confirmTotal: Number(data.total) }));
+    case "options":
+      return editReply(state, () => ({ options: data.options as OptionData[] }));
+    case "quick":
+      return editReply(state, () => ({ quick: data.quick as QuickReply[] }));
     case "token":
       return editReply(state, (r) => ({ text: r.text + String(data.text) }));
     case "done":
@@ -216,26 +226,36 @@ export function toAction(sse: SseEvent): Extract<Action, { type: "event" }> | nu
 const lines = (items: CartItem[]) => items.map((i) => `${i.dish_id}:${i.qty}`).sort().join(",");
 
 /** The reply that can be answered with a button: the last message, with no turn running. */
-function answerable(state: ChatState, key: string): AssistantItem | null {
+export function answerable(state: ChatState, key: string): AssistantItem | null {
   const last = state.items.findLast((item) => item.kind !== "update"); // an order line closes nothing
   return state.phase === "idle" && last?.kind === "assistant" && last.key === key ? last : null;
 }
 
 /**
- * Only the newest preview can be answered, and only while the cart still holds what it lists. A profile
- * change can empty the cart behind a saved preview.
+ * What a reply's buttons can still do. "changed": the cart is no longer what was shown (its buttons, or a
+ * profile change), so the only thing to offer is a fresh preview. "closed": nothing, or no buttons.
  */
-export function isOpenPreview(state: ChatState, key: string, cart: Cart | null): boolean {
-  const reply = answerable(state, key);
-  if (!reply?.preview) return false;
-  return cart === null || lines(cart.items) === lines(reply.preview.preview.items);
+export type Answer = "open" | "changed" | "closed";
+
+/** `editing`: a change to the cart is on its way to the server, so the cart shown is not final. */
+function answer(cart: Cart | null, editing: boolean, stillShown: (cart: Cart) => boolean): Answer {
+  if (cart === null) return "open";
+  if (!editing && stillShown(cart)) return "open";
+  return cart.items.length === 0 && !editing ? "closed" : "changed";
+}
+
+/** Only the newest preview can be answered, and only while the cart still holds what it lists. */
+export function previewState(state: ChatState, key: string, cart: Cart | null, editing = false): Answer {
+  const preview = answerable(state, key)?.preview;
+  if (!preview) return "closed";
+  return answer(cart, editing, (c) => lines(c.items) === lines(preview.preview.items));
 }
 
 /** The same for the second question above ₹2,000: the cart must still come to the amount it names. */
-export function isOpenConfirm(state: ChatState, key: string, cart: Cart | null): boolean {
+export function confirmState(state: ChatState, key: string, cart: Cart | null, editing = false): Answer {
   const total = answerable(state, key)?.confirmTotal;
-  if (total === null || total === undefined) return false;
-  return cart === null || cart.subtotal === total;
+  if (total === null || total === undefined) return "closed";
+  return answer(cart, editing, (c) => c.subtotal === total);
 }
 
 export function cartFromEvent(action: { event: string; data: Record<string, unknown> }): Cart | null {

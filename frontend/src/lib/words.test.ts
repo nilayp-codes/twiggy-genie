@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { changedFields, type ProfileFields } from "./profileChanges";
 import { emptyChat, reducer } from "./chatState";
 import type { Step } from "./chatState";
-import { allergenLine, cartWarnings, describeStep, inRupees, speedNote, statusLine, traceHeadline, withoutIds } from "./words";
+import { allergenLine, cartWarnings, describeStep, inRupees, speedNote, statusLine, foldedLine, withoutIds } from "./words";
 
 describe("the trace in plain words", () => {
   it("names what happened and the result", () => {
@@ -19,9 +19,21 @@ describe("the trace in plain words", () => {
     );
   });
 
-  it("sums the time", () => {
-    const step = { name: "view_cart", args: {}, status: "ok" as const };
-    expect(traceHeadline([{ ...step, ms: 700 }, { ...step, ms: 800 }])).toBe("2 steps · 1.5 s");
+  it("folds into one line without times: what was searched, else what was done last", () => {
+    const step = (name: string, summary: string, status: "ok" | "failed" = "ok") => ({ name, args: {}, status, summary, ms: 700 });
+    const search = step("search_restaurants", "13 restaurants, 183 dishes");
+    expect(foldedLine([search])).toBe("Searched 13 restaurants, 183 dishes");
+    expect(foldedLine([search, step("add_to_cart", "Rs 343, 1 items"), step("preview_order", "total Rs 343, 31 min")])).toBe(
+      "Searched 13 restaurants, 183 dishes",
+    );
+    expect(foldedLine([step("update_cart_item", "Rs 686, 2 items"), step("preview_order", "total Rs 686, 31 min")])).toBe(
+      "Prepared the preview: total ₹686, 31 min · 1 more step",
+    );
+    expect(foldedLine([step("search_restaurants", "0 restaurants, 0 dishes")])).toBe("Searched restaurants: no matches");
+    expect(foldedLine([step("add_to_cart", "error ALLERGEN_CONFLICT", "failed")])).toBe(
+      "Add to your cart: blocked, it contains one of your allergens",
+    );
+    expect(foldedLine([])).toBe("");
   });
 });
 

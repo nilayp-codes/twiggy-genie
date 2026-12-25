@@ -3,15 +3,16 @@
 // One reply from Genie, in the order it happens on screen: the tool steps, then the words typed out,
 // then the preview or order card. The server sends the card first; it is held here until the words end.
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 
-import { ConfirmButtons, PreviewCard } from "@/components/chat/Cards";
+import { ConfirmButtons, PreviewCard, UPDATED_ORDER } from "@/components/chat/Cards";
 import { OrderCard } from "@/components/chat/OrderCard";
 import { OrdersLink } from "@/components/chat/OrdersLink";
+import { QuickReplies } from "@/components/chat/QuickReplies";
 import { Prose } from "@/components/chat/Prose";
 import { Dots, Trace } from "@/components/chat/Trace";
 import { LeafMark } from "@/components/icons";
-import type { AssistantItem, Step } from "@/lib/chatState";
+import type { Answer, AssistantItem, Step } from "@/lib/chatState";
 import { useReducedMotion, useSlow } from "@/lib/hooks";
 import { onScreen, parseReply, replyLength, reveal } from "@/lib/reply";
 import type { Order } from "@/lib/types";
@@ -28,8 +29,10 @@ export type ReplyActions = {
 
 type Props = ReplyActions & {
   item: AssistantItem;
-  open: boolean; // its preview can be answered
-  confirming: boolean; // its second question can be answered
+  preview: Answer; // what its preview's buttons can do
+  confirm: Answer; // the same for its second question
+  newest: boolean; // no reply after it: it may carry quick replies
+  idle: boolean; // no turn is running
   pickable: boolean; // its options can be tapped
   waking: boolean;
 };
@@ -48,34 +51,52 @@ function Waiting({ steps, waking }: { steps: Step[]; waking: boolean }) {
   );
 }
 
-export function Reply({ item, open, confirming, pickable, waking, onYes, onChange, onNo, onPick, onOrderStatus }: Props) {
+/** A watched reply keeps the height it had while its steps were open, so folding them moves nothing. */
+function useHeldHeight(boxRef: React.RefObject<HTMLElement | null>, folded: boolean, watched: boolean) {
+  const tallest = useRef(0);
+  useLayoutEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    if (!watched) el.style.minHeight = "";
+    else if (!folded) tallest.current = el.offsetHeight;
+    else if (tallest.current) el.style.minHeight = `${tallest.current}px`;
+  });
+}
+
+export function Reply({ item, preview, confirm, newest, idle, pickable, waking, onYes, onChange, onNo, onPick, onOrderStatus }: Props) {
   const reduced = useReducedMotion();
   const live = new Map(item.orders.map((o) => [o.order_id, o]));
   const orderIds = [...new Set([...live.keys(), ...item.orderIds])];
   const hasOrder = orderIds.length > 0; // the order card says what the words say, so they are not typed
-  const blocks = parseReply(onScreen(item.text));
+  const blocks = parseReply(onScreen(item.text), item.options);
   const { steps, chars, done, skip } = usePacedReply(item, hasOrder ? 0 : replyLength(blocks), reduced);
   const shown = done ? blocks : reveal(blocks, chars);
   const typing = !done && shown.length > 0;
-  const article = useRef<HTMLElement>(null);
+  const folded = done || (!hasOrder && shown.length > 0); // the words are starting: the steps are over
+  const articleRef = useRef<HTMLElement>(null);
+  useHeldHeight(articleRef, folded, item.fresh);
 
   // The buttons go away once pressed: focus stays on the reply instead of falling back to the page.
   const answer = (send: () => void) => () => {
-    article.current?.focus();
+    articleRef.current?.focus();
     send();
   };
 
+  // A button that would act on a cart that has moved on is not offered.
+  const stale = (item.preview && preview !== "open") || (item.confirmTotal !== null && confirm !== "open");
+  const quick = newest && done && !stale ? item.quick : [];
+
   const showAll = () => {
-    article.current?.focus(); // the button is about to go: keep the keyboard's place
+    articleRef.current?.focus(); // the button is about to go: keep the keyboard's place
     skip();
   };
 
   return (
-    <article ref={article} tabIndex={-1} aria-label="Genie" onClick={done ? undefined : skip}
+    <article ref={articleRef} tabIndex={-1} aria-label="Genie" onClick={done ? undefined : skip}
       className={`flex gap-2 rounded-field ${item.fresh ? "rise" : ""}`}>
       <LeafMark className="mt-1 size-7 shrink-0 max-sm:hidden" />
       <div className="min-w-0 flex-1 space-y-2">
-        <Trace steps={steps} working={!done} born={item.fresh} />
+        <Trace steps={steps} folded={folded} born={item.fresh} />
         {hasOrder && done && orderIds.map((id) => (
           <OrderCard key={id} id={id} initial={live.get(id)} fresh={item.fresh} onStatus={onOrderStatus}
             fallback={<Prose blocks={blocks} />} />
@@ -95,11 +116,16 @@ export function Reply({ item, open, confirming, pickable, waking, onYes, onChang
         )}
         {!done && (hasOrder || shown.length === 0) && <Waiting steps={steps} waking={waking} />}
         {item.preview && done && (
-          <PreviewCard data={item.preview} open={open} fresh={item.fresh} onYes={onYes} onChange={onChange} />
+          <PreviewCard data={item.preview} answer={preview} fresh={item.fresh} onYes={onYes} onChange={onChange}
+            onRefresh={() => onPick(UPDATED_ORDER)} />
         )}
-        {confirming && done && item.confirmTotal !== null && (
+        {confirm === "open" && done && item.confirmTotal !== null && (
           <ConfirmButtons total={item.confirmTotal} fresh={item.fresh} onYes={answer(onYes)} onNo={answer(onNo)} />
         )}
+        {confirm === "changed" && done && (
+          <button type="button" className="btn-primary" onClick={answer(() => onPick(UPDATED_ORDER))}>{UPDATED_ORDER}</button>
+        )}
+        {quick.length > 0 && <QuickReplies replies={quick} fresh={item.fresh} disabled={!idle} onPick={(text) => answer(() => onPick(text))()} />}
         {item.problem && <p className="notice" role="alert">{onScreen(item.problem)}</p>}
         {done && <OrdersLink text={`${item.text}\n${item.problem ?? ""}`} />}
       </div>

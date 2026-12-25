@@ -118,9 +118,19 @@ export function duration(ms: number): string {
   return ms < 950 ? `${Math.max(ms, 1)} ms` : `${(ms / 1000).toFixed(1)} s`;
 }
 
-export function traceHeadline(steps: Step[]): string {
-  const total = steps.reduce((sum, s) => sum + (s.ms ?? 0), 0);
-  return `${steps.length} ${steps.length === 1 ? "step" : "steps"} · ${duration(total)}`;
+/** A finished reply's steps in one line: what the search looked through, else what was done last. No
+    times here: they are in the opened view. */
+export function foldedLine(steps: Step[]): string {
+  const search = steps.findLast((s) => s.name === "search_restaurants" && s.status === "ok");
+  const counts = /^(\d+) restaurants, (\d+) dishes$/.exec(search?.summary ?? "");
+  if (counts && counts[2] !== "0") {
+    const [restaurants, dishes] = [Number(counts[1]), Number(counts[2])];
+    return `Searched ${count(restaurants, "restaurant", "restaurants")}, ${count(dishes, "dish", "dishes")}`;
+  }
+  const last = steps.at(-1);
+  if (!last) return "";
+  const more = steps.length - 1;
+  return more ? `${describeStep(last)} · ${count(more, "more step", "more steps")}` : describeStep(last);
 }
 
 /** "24 Dec, 7:42 pm", in the reader's own time zone. */
