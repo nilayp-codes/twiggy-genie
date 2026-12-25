@@ -114,9 +114,12 @@ export function useStickToBottom(follow = true) {
     };
   }, []);
 
-  /** After the reader sends something, follow again. */
+  /** After the reader sends something, go to the end and follow again. Scrolling at once matters: a
+      tapped button takes the focus and may move the box a little, and that move, reported after this,
+      would read as the reader leaving the end. */
   const pin = useCallback(() => {
     pinned.current = true;
+    if (following.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, []);
   return { box, pin };
 }
