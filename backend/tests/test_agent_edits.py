@@ -116,7 +116,7 @@ async def test_above_fifty_the_real_limit_is_said_and_nothing_changes() -> None:
     result = await rig.say("make it 60")
     assert result.llm_calls == [] and "50" in result.text and "not changed your cart" in result.text
     assert rig.shop.args_of("update_cart_item") == [] and rig.shop.qty == 1
-    assert rig.state.pending_preview is None
+    assert rig.state.pending_preview is not None and rig.state.pending_preview.lines == {"D2710": 1}  # as it was
     assert (await rig.say("make it 50")).text.count("50 x Pav Bhaji") == 2  # the line and the preview
 
 

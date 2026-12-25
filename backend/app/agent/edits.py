@@ -169,7 +169,9 @@ def _quantity(st: ConversationState, qty: int, rest: list[str]) -> Edit | None:
     if kind == "model" or (kind == "after" and len(st.cart_lines) > 1):
         return None
     if qty > MAX_QTY:
-        return Edit(words=render.say("qty_max", st.lang, max=MAX_QTY), then_model=kind == "after")
+        # The order is shown again, unchanged: a "yes" that follows confirms what is on screen.
+        words = render.say("qty_max", st.lang, max=MAX_QTY)
+        return Edit(words=words, preview=kind == "code", then_model=kind == "after")
     if len(st.cart_lines) > 1:
         pick = PendingPick(asked_turn=st.turn, qty=qty, dish_ids=list(st.cart_lines))
         return _question(st, render.say("which_qty", st.lang, qty=qty), pick)
