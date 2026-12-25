@@ -1,6 +1,7 @@
 // A reply as it is shown on screen: the words cleaned up, split into text and dish options, and cut to
 // however far the "typing" has got. Display only: nothing here changes what is stored or sent.
 
+import type { OptionData, VegType } from "./types";
 import { inRupees, withoutIds } from "./words";
 
 const ORDER_ID = /\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
@@ -20,6 +21,7 @@ export type Option = {
   price: string; // as written, digits and commas
   minutes: string; // "" when the server had none
   extra: string; // "rated 4.5 · spice 2/5" or the short reason
+  veg?: VegType | null; // only from the server's data
 };
 
 export type Block = { kind: "text"; text: string } | { kind: "options"; options: Option[]; lengths: number[] };
@@ -44,14 +46,31 @@ function readOption(line: string): Option | null {
   };
 }
 
-/** Lines become tappable options only when they are numbered 1, 2, ... like the server numbers them.
-    Anything else stays plain text. */
-export function parseReply(text: string): Block[] {
-  const lines = text.split("\n");
+const asRow = (o: OptionData): Option => ({
+  number: o.number, name: o.name, restaurant: o.restaurant, price: o.price.toLocaleString("en-IN"),
+  minutes: o.eta_min === null ? "" : String(o.eta_min), extra: onScreen(o.extra), veg: o.veg_type,
+});
+
+/** The server's data names the line each row replaces. */
+function matchOptions(lines: string[], options: OptionData[]): (Option | null)[] {
+  const rows = new Map(options.map((o) => [onScreen(o.line).trim(), asRow(o)]));
+  return lines.map((line) => rows.get(line.trim()) ?? null);
+}
+
+/** For chats saved without that data: lines become rows only when they are numbered 1, 2, ... like the
+    server numbers them. */
+function readNumbered(lines: string[]): (Option | null)[] {
   const found = lines.map(readOption);
   const numbers = found.flatMap((o) => (o ? [o.number] : []));
   const isList = numbers.length > 1 && numbers.every((n, i) => n === i + 1);
-  if (!isList) return [{ kind: "text", text }];
+  return isList ? found : lines.map(() => null);
+}
+
+/** `text` as it is on screen. Anything that is not an option stays plain text. */
+export function parseReply(text: string, options: OptionData[] = []): Block[] {
+  const lines = text.split("\n");
+  const found = options.length ? matchOptions(lines, options) : readNumbered(lines);
+  if (!found.some(Boolean)) return [{ kind: "text", text }];
 
   const blocks: Block[] = [];
   lines.forEach((line, i) => {
@@ -67,7 +86,8 @@ export function parseReply(text: string): Block[] {
   return blocks;
 }
 
-export const hasOptions = (text: string) => parseReply(onScreen(text)).some((b) => b.kind === "options");
+export const hasOptions = (text: string, options: OptionData[] = []) =>
+  parseReply(onScreen(text), options).some((b) => b.kind === "options");
 
 const sum = (numbers: number[]) => numbers.reduce((total, n) => total + n, 0);
 const sizeOf = (block: Block) => (block.kind === "text" ? block.text.length : sum(block.lengths));

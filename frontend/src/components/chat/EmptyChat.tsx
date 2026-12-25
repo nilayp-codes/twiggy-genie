@@ -2,6 +2,7 @@
 // user's city and diet.
 
 import { LeafMark } from "@/components/icons";
+import { VegMark } from "@/components/VegMark";
 import { suggestions } from "@/lib/suggestions";
 import type { Profile, UsualCard } from "@/lib/types";
 import { rupees } from "@/lib/words";
@@ -17,9 +18,12 @@ function PastOrderCard({ card, onPick }: { card: UsualCard; onPick: (text: strin
       </span>
       <span className="mt-1 flex items-start gap-3">
         <span className="min-w-0 flex-1">
-          <span className="block text-lg font-bold break-words">
-            {items.map((i) => (i.qty === 1 ? i.name : `${i.qty} × ${i.name}`)).join(", ")}
-          </span>
+          {items.map((i) => (
+            <span key={i.dish_id} className="block text-lg font-bold break-words">
+              <VegMark type={i.veg_type} />
+              {i.qty === 1 ? i.name : `${i.qty} × ${i.name}`}
+            </span>
+          ))}
           <span className="block text-sm break-words text-muted">{restaurant_name}</span>
         </span>
         <span className="shrink-0 text-lg font-bold tabular-nums">{rupees(total)}</span>
