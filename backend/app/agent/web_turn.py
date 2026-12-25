@@ -37,8 +37,9 @@ logger = logging.getLogger(__name__)
 
 Send = Callable[[str, dict[str, Any]], None]  # (event name, JSON payload)
 CHUNK_CHARS = 24
-# After one of these succeeds the browser's cart is out of date (placing empties it).
-CART_TOOLS = CART_CHANGING | {"place_order"}
+# After one of these succeeds the browser's cart may be out of date: placing empties it, and a preview
+# can show a cart changed somewhere else (an MCP client, another tab).
+CART_TOOLS = CART_CHANGING | {"place_order", "preview_order"}
 NOT_SAVED_TEXT = "This reply could not be saved. Check your cart and orders before trying again."
 
 

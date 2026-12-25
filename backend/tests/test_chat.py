@@ -668,6 +668,9 @@ def test_the_carts_buttons_then_yes_never_places_the_old_order(server: Server) -
     set_qty(server, token, 4)
     updated = chat(server, token, "See updated order", cid)
     assert orders_of(token) == [] and of(updated, "preview")[0]["preview"]["items"][0]["qty"] == 4
+    # the cart may have changed somewhere else (an MCP client, another tab): the page needs it too,
+    # or the fresh preview looks stale against the cart it still shows
+    assert of(updated, "cart")[-1]["cart"]["items"][0]["qty"] == 4
     server.llm(call(("update_cart_item", {"dish_id": DOSA, "qty": 3})), call(("preview_order", {})), say("Done."))
     chat(server, token, "make it 3", cid)
     chat(server, token, "yes", cid)
