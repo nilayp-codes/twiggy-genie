@@ -215,6 +215,41 @@ _TEXT: dict[str, dict[Lang, str]] = {
         "hinglish": "Theek hai, cart waisa hi hai. Bataiye kya chahiye.",
         "hi": "ठीक है, कार्ट वैसा ही है। बताएँ क्या चाहिए।",
     },
+    "qty_done": {
+        "en": "Your cart now has {qty} x {name} ({id}).",
+        "hinglish": "Ab cart mein {qty} x {name} ({id}) hai.",
+        "hi": "अब कार्ट में {qty} x {name} ({id}) है।",
+    },
+    "qty_max": {
+        "en": "The most for one dish is {max}, so I have not changed your cart. Tell me a number up to {max}.",
+        "hinglish": "Ek dish ki maximum quantity {max} hai, isliye cart nahi badla. {max} tak koi number likhiye.",
+        "hi": "एक डिश ज़्यादा से ज़्यादा {max} ली जा सकती है, इसलिए कार्ट नहीं बदला। {max} तक कोई संख्या लिखें।",
+    },
+    "which_qty": {
+        "en": "Which dish should I make {qty}? Reply with its number.",
+        "hinglish": "Kis dish ko {qty} karoon? Uska number likhiye.",
+        "hi": "किस डिश को {qty} करूँ? उसका नंबर लिखें।",
+    },
+    "which_replace": {
+        "en": "Which dish should {name} replace? Reply with its number.",
+        "hinglish": "{name} kis dish ki jagah rakhoon? Uska number likhiye.",
+        "hi": "{name} किस डिश की जगह रखूँ? उसका नंबर लिखें।",
+    },
+    "replace_all": {
+        "en": "{name} is from {place}, and a cart holds one restaurant. Replace your whole cart ({have}) with it? Reply \"yes\" to replace it, or \"no\" to keep your cart.",
+        "hinglish": "{name} {place} se hai, aur cart mein ek hi restaurant ho sakta hai. Poora cart ({have}) hata kar ise rakh doon? Badalne ke liye \"haan\", rakhne ke liye \"nahi\" likhiye.",
+        "hi": "{name} {place} से है, और कार्ट में एक ही रेस्टोरेंट हो सकता है। पूरा कार्ट ({have}) हटाकर इसे रख दूँ? बदलने के लिए \"हाँ\", रखने के लिए \"नहीं\" लिखें।",
+    },
+    "replaced": {
+        "en": "I replaced {old} with {name} ({id}).",
+        "hinglish": "{old} ki jagah ab {name} ({id}) hai.",
+        "hi": "{old} की जगह अब {name} ({id}) है।",
+    },
+    "already_in": {
+        "en": "{name} ({id}) is already in your cart.",
+        "hinglish": "{name} ({id}) pehle se cart mein hai.",
+        "hi": "{name} ({id}) पहले से कार्ट में है।",
+    },
     "placed": {
         "en": "Order placed. Order id: {order_id}",
         "hinglish": "Order place ho gaya. Order id: {order_id}",

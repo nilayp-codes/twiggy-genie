@@ -61,6 +61,23 @@ class PendingUsual(BaseModel):
     replace: bool = False  # the cart holds other food and the question was whether to replace it
 
 
+class PendingSwap(BaseModel):
+    """"Something else" was asked: the next offered dish the user picks replaces one in the cart."""
+
+    old_ids: list[str]  # the cart's dishes it was offered against
+    offered: list[str] = Field(default_factory=list)  # the options listed since
+
+
+class PendingPick(BaseModel):
+    """Code asked which dish is meant. Only the very next message answers it."""
+
+    asked_turn: int
+    dish_ids: list[str]  # the cart's dishes, in the order listed
+    qty: int = 0  # the quantity asked for
+    new_id: str = ""  # or the dish that is to replace one of them
+    whole_cart: bool = False  # new_id is from another restaurant: a yes replaces everything
+
+
 class ConversationState(BaseModel):
     turn: int = 0
     messages: list[dict[str, Any]] = Field(default_factory=list)  # OpenAI-style, without the system prompt
@@ -71,6 +88,9 @@ class ConversationState(BaseModel):
     high_value_asked: bool = False  # the "are you sure about this amount?" question was asked
     pending_cancel: PendingCancel | None = None
     pending_usual: PendingUsual | None = None  # answered only by the very next message
+    pending_pick: PendingPick | None = None  # answered only by the very next message
+    swap: PendingSwap | None = None
+    offered_ids: list[str] = Field(default_factory=list)  # dishes offered as options in the last reply
     cart_items: int = 0  # items in the cart as of the last cart result; an empty cart means a new request starts
     seen_dish_ids: set[str] = Field(default_factory=set)  # every dish id a tool returned in this conversation
     seen_dish_names: set[str] = Field(default_factory=set)  # and every dish name (lower-case, no "(Large)")
@@ -80,12 +100,14 @@ class ConversationState(BaseModel):
     cart_ids: list[str] = Field(default_factory=list)  # dishes in the cart as of the last cart result
     cart_lines: dict[str, int] = Field(default_factory=dict)  # the same with quantities
     cart_edited: bool = False  # changed outside this chat (the cart's buttons), and no cart tool has told the model yet
+    cart_restaurant: str = ""  # name; a cart holds one restaurant
 
     def set_cart(self, data: dict[str, Any]) -> None:
         """Take over what a cart result says."""
         self.cart_lines = {str(i["dish_id"]): int(i["qty"]) for i in data.get("items", [])}
         self.cart_ids = list(self.cart_lines)
         self.cart_items = int(data.get("item_count", 0))
+        self.cart_restaurant = str(data.get("restaurant_name") or "")
 
     def forget_open_questions(self) -> None:
         """Nothing is waiting for a yes any more."""
