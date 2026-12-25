@@ -110,7 +110,7 @@ export function Reply({ item, preview, confirm, newest, idle, pickable, waking, 
         {/* Its space stays when the typing ends, so nothing below moves; a card takes its place. */}
         {item.fresh && !reduced && !hasOrder && item.text && !(done && item.preview) && (
           <button type="button" onClick={showAll}
-            className={`text-link relative block text-xs text-link after:absolute after:-inset-3 ${typing ? "" : "invisible"}`}>
+            className={`text-link relative block text-xs text-link after:absolute after:-inset-3.5 ${typing ? "" : "invisible"}`}>
             Show all
           </button>
         )}

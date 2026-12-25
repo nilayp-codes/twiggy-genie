@@ -24,6 +24,7 @@ type RowProps = {
   flash: number; // above 0: the server's amount just changed
   focus: (on: "undo" | "more") => ((el: HTMLButtonElement | null) => void) | undefined;
   onQty: (qty: number) => void;
+  onStep: (by: 1 | -1) => void;
 };
 
 function RemovedRow({ line, busy, focus, onQty }: RowProps) {
@@ -39,7 +40,7 @@ function RemovedRow({ line, busy, focus, onQty }: RowProps) {
   );
 }
 
-function ItemRow({ line, busy, flash, focus, onQty }: RowProps) {
+function ItemRow({ line, busy, flash, focus, onQty, onStep }: RowProps) {
   const { item, qty, saving } = line;
   const least = busy || qty <= 1;
   const most = busy || qty >= MAX_QTY;
@@ -56,10 +57,10 @@ function ItemRow({ line, busy, flash, focus, onQty }: RowProps) {
       <div className="mt-1 flex items-center gap-2">
         <div role="group" aria-label={`Quantity of ${item.name}`} className="flex items-center rounded-full border border-edge bg-card">
           <button type="button" className={ROUND} aria-disabled={least} aria-label={`One less ${item.name}`}
-            onClick={() => !least && onQty(qty - 1)}><MinusIcon className="size-4" /></button>
+            onClick={() => !least && onStep(-1)}><MinusIcon className="size-4" /></button>
           <output className="min-w-8 text-center font-bold tabular-nums">{qty}</output>
           <button type="button" ref={focus("more")} className={ROUND} aria-disabled={most} aria-label={`One more ${item.name}`}
-            onClick={() => !most && onQty(qty + 1)}><PlusIcon className="size-4" /></button>
+            onClick={() => !most && onStep(1)}><PlusIcon className="size-4" /></button>
         </div>
         <span className="flex flex-1 items-center gap-2 text-xs text-muted">
           {saving && <><Dots /><span className="sr-only">Saving</span></>}
@@ -86,6 +87,8 @@ export function CartLines({ cart, writer, writes, busy, changes }: Props) {
           else if (line.removed) setFocused({ dishId: id, on: "more" });
           writer.change({ ...line.item, qty: line.qty }, line.at, qty);
         };
+        // Counted from the number on its way, not the one last drawn: two taps can land before a redraw.
+        const step = (by: 1 | -1) => change(Math.max(1, (writer.snapshot().target.get(id) ?? line.qty) + by));
         const focus = (on: "undo" | "more") =>
           focused?.dishId === id && focused.on === on
             ? (el: HTMLButtonElement | null) => {
@@ -97,7 +100,7 @@ export function CartLines({ cart, writer, writes, busy, changes }: Props) {
         const Row = line.removed ? RemovedRow : ItemRow;
         return (
           <li key={id} aria-busy={line.saving || undefined} className="py-2 first:pt-0">
-            <Row line={line} busy={busy} flash={changes.lines.has(id) ? changes.version : 0} focus={focus} onQty={change} />
+            <Row line={line} busy={busy} flash={changes.lines.has(id) ? changes.version : 0} focus={focus} onQty={change} onStep={step} />
             {line.error && <p role="alert" className="error-text">{line.error}</p>}
           </li>
         );

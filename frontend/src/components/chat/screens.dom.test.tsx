@@ -114,6 +114,16 @@ describe("the cart panel", () => {
     expect(box.textContent).toContain("Saving");
   });
 
+  it("counts every tap, even two that land before the panel is redrawn", () => {
+    panel(cartOf(DOSA));
+    const more = byLabel(`One more ${DOSA.name}`)!;
+    act(() => {
+      more.click();
+      more.click();
+    });
+    expect(quantities()).toEqual(["3"]);
+  });
+
   it("stops at 50", () => {
     panel(cartOf({ ...DOSA, qty: 50 }));
     click(byLabel(`One more ${DOSA.name}`)!);
@@ -130,6 +140,13 @@ describe("the cart panel", () => {
     click(byLabel(`Undo removing ${DOSA.name}`)!);
     expect(quantities()).toEqual(["1", "1"]);
     expect(document.activeElement).toBe(byLabel(`One more ${DOSA.name}`));
+  });
+
+  it("keeps the focus on Undo when the server says the cart is now empty", async () => {
+    panel(cartOf(DOSA), cartApi({ remove: () => Promise.resolve(cartOf()) }));
+    await act(async () => void byLabel(`Remove ${DOSA.name}`)!.click());
+    expect(box.textContent).toContain("Your cart is empty.");
+    expect(document.activeElement).toBe(byLabel(`Undo removing ${DOSA.name}`));
   });
 
   it("puts the server's error on the line", async () => {

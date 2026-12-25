@@ -24,32 +24,30 @@ export function CartPanel({ cart, failed, limit, writer, writes, busy }: CartPan
     return <p role="status" className="text-sm text-muted">{text}</p>;
   }
   const empty = cart.items.length === 0;
-  const lines = <CartLines cart={cart} writer={writer} writes={writes} busy={busy} changes={changes} />;
-  if (empty) {
-    return (
-      <div>
-        {writes.removed.length > 0 && <div className="mb-3">{lines}</div>}
-        <p className="text-sm text-muted">Your cart is empty. Ask Genie for something and it will show up here.</p>
-      </div>
-    );
-  }
   const saving = writes.target.size > 0;
   const warnings = cartWarnings(cart.warnings, cart.subtotal, limit);
+  // One tree for a full and an emptied cart: the lines must stay mounted, or removing the last dish
+  // would take the keyboard's focus off its Undo button.
   return (
     <div>
-      <p className="mb-2 font-bold break-words">{cart.restaurant_name}</p>
-      {lines}
-      <div className="mt-1 flex items-baseline justify-between border-t border-dashed border-line pt-3">
-        <span className="text-muted">Subtotal</span>
-        <span key={changes.version} className={`text-lg font-bold tabular-nums ${saving ? "text-muted" : ""} ${changes.total ? "flash" : ""}`}>{rupees(cart.subtotal)}</span>
-      </div>
-      {cart.eta_min !== null && <p className="text-sm text-muted">Delivery in about {cart.eta_min} min</p>}
-      {warnings.length > 0 && (
-        <ul className="notice mt-3 space-y-1">
-          {warnings.map((warning) => <li key={warning}>{inRupees(warning)}</li>)}
-        </ul>
+      {!empty && <p className="mb-2 font-bold break-words">{cart.restaurant_name}</p>}
+      <CartLines cart={cart} writer={writer} writes={writes} busy={busy} changes={changes} />
+      {empty && <p className="text-sm text-muted">Your cart is empty. Ask Genie for something and it will show up here.</p>}
+      {!empty && (
+        <>
+          <div className="mt-1 flex items-baseline justify-between border-t border-dashed border-line pt-3">
+            <span className="text-muted">Subtotal</span>
+            <span key={changes.version} className={`text-lg font-bold tabular-nums ${saving ? "text-muted" : ""} ${changes.total ? "flash" : ""}`}>{rupees(cart.subtotal)}</span>
+          </div>
+          {cart.eta_min !== null && <p className="text-sm text-muted">Delivery in about {cart.eta_min} min</p>}
+          {warnings.length > 0 && (
+            <ul className="notice mt-3 space-y-1">
+              {warnings.map((warning) => <li key={warning}>{inRupees(warning)}</li>)}
+            </ul>
+          )}
+          <p className="mt-3 text-sm text-muted">Or just tell Genie: &ldquo;make it two&rdquo;.</p>
+        </>
       )}
-      <p className="mt-3 text-sm text-muted">Or just tell Genie: &ldquo;make it two&rdquo;.</p>
     </div>
   );
 }
