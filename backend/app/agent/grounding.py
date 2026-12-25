@@ -34,6 +34,8 @@ OFFER = re.compile(
 VARIANT_SUFFIX = re.compile(r"\s*\([^)]*\)\s*$")  # "Kadai Paneer (Large)" -> "Kadai Paneer"
 SHORT_REPLIES = frozenset({"ok", "no", "hi"})  # short but real; anything else under 3 letters ("js", "") is garbage
 NOTE_HEAD = "[System note, not from the user] "  # our rewrite request, sent as a user message
+# Without this a rewrite apologised for a sentence that was never shown.
+UNSEEN_DRAFT = " The user never saw the rejected draft: do not mention it, apologise for it or refer to a correction."
 NO_MATCH_TEXT = "I could not find a suitable match for that. Tell me what you would like and I will look again."
 
 
@@ -295,45 +297,50 @@ def check(text: str, seen_ids: set[str], seen_names: set[str], *, expect_text: b
 
 
 def correction_note(p: Problem) -> str:
+    return NOTE_HEAD + _complaint(p) + UNSEEN_DRAFT
+
+
+def _complaint(p: Problem) -> str:
+    """What is wrong with the draft and how to put it right."""
     if p.false_refusals:
-        return NOTE_HEAD + (
+        return (
             f"Your reply says something is not allowed or is limited (\"{' '.join(p.false_refusals)}\"), but no tool "
             "returned that error. One dish can have up to 50. If the user asked for a change, make it now with "
             "update_cart_item or add_to_cart and then call preview_order. Then write your reply again."
         )
     if p.false_actions:
-        return NOTE_HEAD + (
+        return (
             f"Your reply says something was done (\"{' '.join(p.false_actions)}\"), but no cart tool succeeded in "
             "this turn, so the cart has NOT changed. If the user asked for a change, make it now with update_cart_item "
             "or add_to_cart and then call preview_order. Otherwise do not say it was done. Then write your reply again."
         )
     if p.unknown_ids:
-        return NOTE_HEAD + (
+        return (
             f"Your reply named dish id(s) {', '.join(sorted(p.unknown_ids))} that no tool returned in this "
             "conversation. Offer only dishes a tool returned: search again, or leave them out. Write your reply again."
         )
     if p.false_claims:
-        return NOTE_HEAD + (
+        return (
             "Your reply makes a claim (cheaper, best rated, fastest or mildest) that the numbers the tools returned "
             f"contradict: \"{' '.join(p.false_claims)}\". Compare the numbers, then write your reply again."
         )
     if p.stray_script:
-        return NOTE_HEAD + (
+        return (
             f"Your reply has Hindi letters mixed into Latin text: {', '.join(p.stray_script[:8])}. Write the whole "
             "reply in one script (Hinglish is Latin letters only). Write your reply again."
         )
     if p.long_list:
-        return NOTE_HEAD + (
+        return (
             "Your reply shows more than 3 dishes with prices you wrote yourself. List at most 3, each on its own "
             "line holding only the dish id (- D0001); the system writes the name, price and delivery time. No "
             "table and no comma list. Write your reply again."
         )
     if p.vague_offer:
-        return NOTE_HEAD + (
+        return (
             "Your reply offers or suggests something but names no dish that a tool returned. Search for real "
             "dishes and name one to three of them with their ids, or make no offer. Write your reply again."
         )
-    return NOTE_HEAD + "Your reply was empty or not a sentence. Answer the user in one or two full sentences."
+    return "Your reply was empty or not a sentence. Answer the user in one or two full sentences."
 
 
 def drop_sentences(text: str, drop: re.Pattern[str]) -> str:

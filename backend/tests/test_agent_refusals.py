@@ -166,3 +166,21 @@ async def test_and_a_reply_that_was_only_the_claim_is_never_left_empty() -> None
 )  # fmt: skip
 def test_which_messages_ask_for_a_cart_change(message: str, asked: bool) -> None:
     assert reading.asks_change(message.lower()) is asked
+
+
+# ---- the rewrite must not show through ----------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        grounding.Problem(false_refusals=("x",)), grounding.Problem(false_actions=("x",)),
+        grounding.Problem(unknown_ids=frozenset({"D9999"})), grounding.Problem(false_claims=("x",)),
+        grounding.Problem(stray_script=("x",)), grounding.Problem(long_list=True), grounding.Problem(vague_offer=True),
+        grounding.Problem(degenerate=True),
+    ],
+)  # fmt: skip
+def test_every_correction_note_says_the_draft_was_never_seen(problem: grounding.Problem) -> None:
+    note = grounding.correction_note(problem)
+    assert note.startswith(grounding.NOTE_HEAD) and note.endswith(grounding.UNSEEN_DRAFT)
+    assert note.count(grounding.NOTE_HEAD) == 1
