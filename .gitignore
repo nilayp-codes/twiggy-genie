@@ -11,6 +11,9 @@ node_modules/
 .pytest_cache/
 backend/evals/reports/*.json
 
+# Written by `next dev` for coding tools
+frontend/AGENTS.md
+
 # Personal working files: local only, never pushed.
 # Reader-facing docs (README.md, ARCHITECTURE.md, docs/DECISIONS.md,
 # docs/DATASET_NOTES.md, docs/EVAL_LOG.md) ARE committed.
