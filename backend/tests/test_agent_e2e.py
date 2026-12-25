@@ -122,7 +122,8 @@ async def test_something_else_offers_dishes_like_the_cart_that_the_profile_allow
             assert "peanut" not in dish.allergens and dish.veg_type == "veg"
             assert similar.plain_name(dish.name) != similar.plain_name(replaced.name)
             same_kind = similar.kinds_of(dish.name) & similar.kinds_of(replaced.name)
-            assert same_kind or db.get_one(Restaurant, dish.restaurant_id).cuisine == cuisine
+            homes = {cuisine, *(similar.HOME.get(k) for k in similar.kinds_of(replaced.name))}
+            assert same_kind or db.get_one(Restaurant, dish.restaurant_id).cuisine in homes
 
 
 async def test_a_bad_token_is_one_clear_error_that_does_not_contain_the_token(live_url: str) -> None:

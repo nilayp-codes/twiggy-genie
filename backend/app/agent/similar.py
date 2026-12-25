@@ -34,6 +34,12 @@ KINDS: dict[str, tuple[str, ...]] = {
     "thali": ("veg thali",),
     "sweet": ("gulab jamun", "rasmalai", "chocolate brownie", "fruit custard", "peanut chikki"),
 }
+# Where a kind of dish is at home. A dosa can be on a menu filed under "Desserts": restaurant names and
+# cuisines are loose in this data, and its own kitchen has the idli and vada that are like it.
+HOME: dict[str, str] = {
+    "south indian": "South Indian", "biryani": "Biryani", "chinese": "Chinese", "curry": "North Indian",
+    "north indian bread": "North Indian", "street food": "Street Food", "bowl": "Healthy", "seafood": "Seafood",
+}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -127,9 +133,16 @@ def _without_sweets(found: list[Candidate], w: Wanted) -> list[Candidate]:
     return [c for c in found if "sweet" not in kinds_of(c.name)]
 
 
+def cuisines(w: Wanted) -> list[str]:
+    """The cart restaurant's cuisine, then where each dish in the cart is at home."""
+    homes = [HOME[k] for n in w.names for k in sorted(kinds_of(n)) if k in HOME]
+    return [c for c in dict.fromkeys([w.cuisine, *homes]) if c and c != "Desserts"][:2]
+
+
 def alike(pool: list[Candidate], w: Wanted) -> list[str]:
     kinds = set().union(*(kinds_of(n) for n in w.names))
-    found = [c for c in pool if _fits(c, w) and (kinds_of(c.name) & kinds or (w.cuisine and c.cuisine == w.cuisine))]
+    near = set(cuisines(w))
+    found = [c for c in pool if _fits(c, w) and (kinds_of(c.name) & kinds or c.cuisine in near)]
     return _best(_without_sweets(found, w), w)
 
 

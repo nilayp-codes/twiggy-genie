@@ -70,6 +70,12 @@ def test_with_two_dishes_the_carts_restaurant_comes_first() -> None:
     assert similar.alike(pool, wanted(names=["Masala Dosa", "Medu Vada"], prices=[120, 80])) == ["D5", "D4"]
 
 
+def test_a_dosa_from_a_dessert_shop_is_still_like_south_indian_food() -> None:
+    w = wanted(cuisine="Desserts")
+    assert similar.cuisines(w) == ["South Indian"]
+    assert similar.alike([dish("D4", "Idli Sambar", 115)], w) == ["D4"]
+
+
 def test_nothing_alike_leaves_anything_that_fits() -> None:
     pool = [dish("D7", "Veg Thali", 200, cuisine="North Indian")]
     assert similar.alike(pool, wanted()) == [] and similar.anything(pool, wanted()) == ["D7"]
@@ -94,9 +100,9 @@ async def test_something_else_asks_no_model_and_searches_the_cuisine_and_the_dis
     rig, shop = shop_rig(lines={"D2710": 1})
     result = await rig.say("Show me something else")
     assert result.llm_calls == [] and result.ended_by == "gate"
-    assert [n for n in shop.names() if n != "view_cart"][-3:] == ["get_menu", "search_restaurants", "search_restaurants"]
-    searches = shop.args_of("search_restaurants")
-    assert searches == [{"cuisine": "South Indian", "limit": 50}, {"query": "bhaji", "limit": 50}]
+    assert [n for n in shop.names() if n != "view_cart"][-4:] == ["get_menu", *["search_restaurants"] * 3]
+    searches = shop.args_of("search_restaurants")  # the restaurant's cuisine, the dish's home, the dish type
+    assert searches == [{"cuisine": "South Indian", "limit": 50}, {"cuisine": "Street Food", "limit": 50}, {"query": "bhaji", "limit": 50}]
     assert result.text.startswith("Close to Pav Bhaji (Special):") and result.text.endswith("Pick one and I will swap it in.")
     assert "D2712" not in result.text and [o.number for o in result.options] == [1, 2, 3]
     assert shop.lines == {"D2710": 1}

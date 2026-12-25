@@ -883,7 +883,7 @@ def _wanted(st: ConversationState, menu: ToolResult) -> similar.Wanted:
 
 def _like_searches(wanted: similar.Wanted) -> list[dict[str, Any]]:
     """The same cuisine, then the same type of dish anywhere."""
-    by_cuisine = [{"cuisine": wanted.cuisine}] if wanted.cuisine else []
+    by_cuisine = [{"cuisine": cuisine} for cuisine in similar.cuisines(wanted)]
     return by_cuisine + [{"query": word} for word in similar.search_words(wanted.names)]
 
 
