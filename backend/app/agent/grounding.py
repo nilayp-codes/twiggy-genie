@@ -9,6 +9,7 @@ menu has):
   * "best rated", "fastest" or "mildest" about a dish that the tools' numbers beat;
   * Hindi letters inside Latin text (found in script.py, flagged here);
   * "I made it two" / "kar diya" in a turn where no cart tool succeeded.
+  * "that is not allowed" or a made-up limit, when no tool returned such an error (D-42).
   * more than 3 dishes with prices the model wrote itself (found in listing.py, flagged here).
 Each gets ONE rewrite request per turn (loop.py). If the rewrite is still wrong, the offending
 sentences are cut out, so a made-up dish never reaches the user.
@@ -45,10 +46,11 @@ class Problem:
     long_list: bool = False  # more than 3 dishes with prices the model wrote itself
     stray_script: tuple[str, ...] = ()  # words in the wrong script ("behtरीन")
     false_actions: tuple[str, ...] = ()  # sentences saying the cart changed when nothing did
+    false_refusals: tuple[str, ...] = ()  # "not allowed", a limit: nothing returned that
 
     def __bool__(self) -> bool:
         return (
-            bool(self.unknown_ids or self.false_claims or self.stray_script or self.false_actions)
+            bool(self.unknown_ids or self.false_claims or self.stray_script or self.false_actions or self.false_refusals)
             or self.vague_offer or self.degenerate or self.long_list
         )  # fmt: skip
 
@@ -223,6 +225,47 @@ def false_actions(text: str) -> list[str]:
     return [s for s in sentences if any(_ACTION_CLAIM.search(c) and not _NOT_DONE.search(c) for c in _CLAUSES.split(s))]
 
 
+# ---- "that is not allowed" ----------------------------------------------------------------------
+
+# A limit on how many. Only the cart can say that (INVALID_QUANTITY), and its limit is 50.
+_LIMIT_CLAIM = re.compile(
+    r"\b(?:maximum|max)\.? (?:order )?(?:quantity|limit)\b|\b(?:quantity|order) limit\b|\blimit (?:ki wajah|ke (?:karan|chalte))|"
+    r"\b(?:can only (?:add|order|have|get)|only allow\w*|(?:limited|restricted) to)\b[^.!?]*?\b(?!50\b)\d+\b|"
+    r"\b(?:at most|up to|zyada se zyada|jyada se jyada) (?!50\b)\d+ (?:plates?|portions?|quantity|of (?:a|one|each|the) dish)|"
+    r"\b(?:too many|that many)\b[^.!?]*(?:n't|not)\b|(?:n't|\bnot\b)[^.!?]*\b(?:too many|that many)\b|"
+    r"ज़्यादा से ज़्यादा (?!50\b)\d+|(?:क्वांटिटी|मात्रा)[^।.!?]*सीमा",
+    re.I,
+)
+_NOT_ALLOWED = re.compile(
+    r"\bnot allowed\b|\bisn't allowed\b|\ballow(?:ed)? (?:nahi|nahin)\b|\b(?:nahi|nahin) allow|अनुमति नहीं|"
+    r"(?:\b(?:not possible|cannot|can't|unable to|possible (?:nahi|nahin))\b|संभव नहीं|मुमकिन नहीं|नहीं (?:हो|कर) सकत)",
+    re.I,
+)
+_SURELY_NOT_ALLOWED = re.compile(r"allow|अनुमति", re.I)  # the rest needs a word about the cart or an amount
+_ABOUT_CART = re.compile(r"\b(?:quantity|add|order|cart|change|update|increase|itn[aie]|plates?)\b|क्वांटिटी|मात्रा|इतन|प्लेट|कार्ट|\d", re.I)
+# Things that really can be refused without a tool error: the address, the profile, a closed place, the yes.
+_OTHER_REFUSAL = re.compile(
+    r"address|allerg|profile|\bdiet\b|veg|jain|cancel|closed|\bband\b|\bcity\b|confirm|\byes\b|haan|without|\bmin(?:ute)?s?\b|budget|price|"
+    r"मिनट|पता|एलर्जी|प्रोफ़ाइल|रद्द|बंद|हाँ|शहर",
+    re.I,
+)
+
+
+def _refuses(sentence: str, failed: set[str]) -> bool:
+    if "INVALID_QUANTITY" not in failed and _LIMIT_CLAIM.search(sentence):
+        return True
+    found = _NOT_ALLOWED.search(sentence)
+    if not found or failed or _OTHER_REFUSAL.search(sentence):
+        return False
+    return bool(_SURELY_NOT_ALLOWED.search(found.group()) or _ABOUT_CART.search(sentence))
+
+
+def false_refusals(text: str, failed: set[str]) -> list[str]:
+    """Sentences saying something is not allowed, not possible or limited, that no tool error in this turn
+    explains. `failed`: the error codes the tools returned."""
+    return [s for line in text.splitlines() for s in SENTENCE_END.split(line) if _refuses(s, failed)]
+
+
 def _cut_claim(line: str, claim: str) -> str:
     """Drop a false claim. On an option line only the reason after the dash goes, not the dish."""
     if claim not in line:
@@ -243,6 +286,12 @@ def check(text: str, seen_ids: set[str], seen_names: set[str], *, expect_text: b
 
 
 def correction_note(p: Problem) -> str:
+    if p.false_refusals:
+        return NOTE_HEAD + (
+            f"Your reply says something is not allowed or is limited (\"{' '.join(p.false_refusals)}\"), but no tool "
+            "returned that error. One dish can have up to 50. If the user asked for a change, make it now with "
+            "update_cart_item or add_to_cart and then call preview_order. Then write your reply again."
+        )
     if p.false_actions:
         return NOTE_HEAD + (
             f"Your reply says something was done (\"{' '.join(p.false_actions)}\"), but no cart tool succeeded in "
