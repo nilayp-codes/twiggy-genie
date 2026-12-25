@@ -45,6 +45,7 @@ Genie is a hand-written loop (`backend/app/agent/`). One user message is one cal
 - **Limits.** If the user says "under 300" or "within 30 minutes", the search arguments carry it and code remembers it. At preview, a total or delivery time over the limit is flagged in plain words ("44 min, over your 35 min limit"); the user may still say yes. Limits end when the order is placed or declined, and the first search of a turn with an empty cart starts a new request; the active limits are in the system prompt every round.
 - **Cart changed outside the chat** (D-41). The agent reads the cart at the start of every turn. A "yes" to a preview of a different cart gives a fresh preview, and "See updated order" previews the current cart without a model call. Both still need their own yes.
 - **Edits code makes itself** (D-42). A plain quantity change ("make it 20", "20 kar do", "3 plates") and the dish picked after "Something else" are run by code: the tool calls, then a preview that still needs a yes. With more than one possible dish, code asks which. A reply that says something is not allowed or limited, when no tool returned that error, is rewritten once, then cut.
+- **Something else** (D-43). With food in the cart, code offers up to 3 dishes of the same kind or cuisine at a similar price, within the limits given in the chat, with no model call (`similar.py`).
 - **Rows and buttons as data** (D-41). Next to the full text, the chat stream sends `options` (dish rows with their veg type) and `quick` (at most four replies code knows will lead somewhere). A client that ignores both still shows the whole reply.
 - **One question on screen.** When code asks "Shall I place this order?", the model's own text is cut at its first question, so a "yes" can only answer the code's question.
 - **Real dishes only.** Code keeps every dish id and name the tools returned. If the model's final text names an id no tool returned, or offers something ("how about", "such as") without naming a returned dish, it is asked once to rewrite, and the offending sentences are cut if it does not. An empty search result is worded as "nothing suits your diet and allergens", because the search hides dishes the user may not eat.
@@ -64,9 +65,11 @@ Genie is a hand-written loop (`backend/app/agent/`). One user message is one cal
 conversation  {conversation_id}
 tool_start    {name, args}                  live, while the agent works
 tool_end      {name, ok, summary, ms}
-cart          {cart}                        after a cart change
+cart          {cart}                        after a cart change or a preview
 order         {order}                       after an order is placed or cancelled
 preview       {preview, notes}              no confirmation id
+options       {options}                     dish rows, left out when empty
+quick         {quick}                       at most 4 quick replies, left out when empty
 token         {text}                        the reply, in pieces
 done          {ended_by}   or   error {code, message}
 ```
@@ -98,7 +101,11 @@ In the chat, a message that asks for exactly that ("my usual", "same as last tim
 - **Counts before signing up.** `GET /api/catalog/summary?city=&diet=&allergens=&max_price=` is public and returns a dish count, a restaurant count and up to 3 sample dishes, from catalog data only. It uses the same `dish_allowed` rule as search, open restaurants only (a test compares the two), is rate limited per IP and cached in memory, since the catalog does not change while the server runs. If it fails, the signup steps show no number.
 - **Landing example.** The sample exchange is labelled "Example"; its dish, restaurant and price are real, and a test checks them against the dataset.
 - **Sent once.** A message is POSTed exactly once. If the stream breaks or the page reloads, the app only reads the conversation until the reply is there. A refused message (409, 429) goes back into the box. A "yes" cannot order twice even if typed again: the server's confirmation id is single-use.
-- **Stale preview.** "Yes" is offered only while the cart still holds exactly what the preview lists, so a profile change that removes a dish closes it.
+- **Cart buttons** (D-44). Every cart line has minus, plus and remove, with undo. A tap shows its number at once; requests go one at a time, carry the absolute quantity, and only the latest number per line is sent. An error shows on its line. A message waits for a change that is still on its way.
+- **Stale preview.** "Yes" is offered only while the cart still holds exactly what the preview lists. After a change (the buttons, the chat, a profile edit) the preview offers "See updated order" instead, which previews by code and still needs its own "yes".
+- **Quick replies.** Up to four buttons under the newest reply only, each sending an ordinary message.
+- **Veg marks.** Every dish in options, cart, preview and orders carries the green, egg or brown-red mark, with the word for screen readers.
+- **Folded steps and scrolling** (D-45). A finished reply's steps fold into one line that opens on click. The chat follows new text and goes to the end when the user sends something.
 - **Display only.** The model and some server text write "Rs 341"; the app shows "₹341". A demo account's address reads "Demo address, <city>" and an order id is shortened to 8 characters, with a button that copies the whole id. Amounts use Indian grouping (₹2,310).
 - **One budget.** A limit stated in the chat replaces the profile's usual budget in warnings, on the preview card and in the cart panel.
 - **Second yes.** When code asks again above ₹2,000, the reply has two buttons naming the amount. Each sends an ordinary message ("yes" or "no"), so the gate decides as if it were typed.
@@ -106,7 +113,7 @@ In the chat, a message that asks for exactly that ("my usual", "same as last tim
 - **Headers.** A Content-Security-Policy allows only this site and the API address, the app cannot be framed, and content types are not sniffed (D-40).
 - **Paced, not streamed.** The reply has already passed its grounding check and arrived whole when the app types it out (1 to 3 s whatever its length; a click or "Show all" finishes it). This is not the model's token stream. The server sends `preview` and `order` before the text; the app holds the card until the words are done. A tool step shows "running" for at least 200 ms, for the first three steps only, so this adds at most 0.6 s. Sending is blocked only while the turn runs on the server, and a new message completes the reply before it.
 - **What stays still.** Reloaded and reopened chats do not animate, `prefers-reduced-motion` shows everything at once, and a screen reader is given the whole reply once, not as it types. The view follows new text unless the reader has scrolled up.
-- **Dish options.** Lines in the exact format the server writes ("1. name, restaurant · ₹price · minutes") become rows; a tap sends "option N", an ordinary message, so preview and yes still apply. Only the newest list can be tapped. Anything else stays text.
+- **Dish options.** The `options` data is drawn as rows in place of the matching lines of the reply (chats saved before it are read from the text: "1. name, restaurant · ₹price · minutes"). A tap sends "option N", an ordinary message, so preview and yes still apply. Only the newest list can be tapped. Anything else stays text.
 - **Order status.** Pushed over the stream while the card is on screen. A broken stream is reopened (after 1 s, then longer, up to 10 s); one that never says anything is replaced by a read every 10 s; a hidden tab closes it and coming back reads at once. The card's title and five-step tracker follow it, and each change adds one line to the chat, in the chat's language. That line is not saved, so a reload does not repeat it.
 - **Orders page.** `/orders` lists past orders, newest first; those still on their way follow their stream. "Order again" hands its message to the chat through `sessionStorage`, not the address, so a link cannot make the app send a message and a reload does not send it twice.
 - **Theme.** One file of colour, type and radius tokens; a test checks text contrast. Atkinson Hyperlegible has only a slashed zero, so a one-glyph font made from it ("Genie Zero", OFL, `frontend/scripts/make_zero_font.py`) supplies the digit 0.
@@ -134,3 +141,5 @@ Key points: one cart per user, one restaurant per cart; confirmations are DB row
 - On the live site the simulator runs 10x faster: a preview says the delivery time, and the chat's own status answer says the much shorter time left without saying why.
 - The Content-Security-Policy allows inline scripts, which Next needs for static pages.
 - The free model tier allows about 12 requests a minute per model.
+- A cart changed from another tab or an MCP client shows in the web app when the chat next previews or changes the cart, or on reload, not at once. A "yes" to the old preview gets a fresh one.
+- "Something else" can list fewer than three dishes when little alike fits the diet, allergens and limits.

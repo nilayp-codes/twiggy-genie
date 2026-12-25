@@ -251,6 +251,18 @@ Decision: (1) a message that opens with a plain quantity change ("make it 20", "
 Why: the live site answered "20 kar do" with "that quantity is not allowed" without calling a tool (the limit is 50), and a dish picked after "Something else" could be added next to the old one.
 Alternatives: a prompt rule alone (already known not to hold); letting the model choose what to replace.
 
+## D-43 · "Something else" is picked by code · 2026-12-25
+Decision: with food in the cart, "Something else" offers up to 3 dishes like it, chosen in `agent/similar.py` with no model call: the same kind of dish (a dosa for a dosa) or the same cuisine, then the closest price, within the limits stated in the chat. Candidates come from tool results, so diet and allergens are already applied. The cuisine where a dish is at home also counts, because this data files dosas under other cuisines. Only when nothing alike fits is anything else offered, and the words say so.
+Alternatives: the model choosing (on real runs it offered unrelated dishes, and it costs a call); a similarity model (nothing to train on, and another dependency).
+
+## D-44 · Cart buttons: one write at a time, and a closed preview · 2026-12-25
+Decision: (1) minus, plus, remove and undo on each cart line send the absolute quantity, one request at a time over all lines, and only the latest number tapped per line (`lib/cartWriter.ts`). (2) A message typed while a change is on its way waits for it, and is not sent if the change failed. (3) A preview whose lines differ from the cart shows "See updated order" in place of "Yes". (4) The chat stream sends the cart after a preview too, so a cart changed outside the page (an MCP client, another tab) does not leave the new preview looking stale.
+Alternatives: "add one more" calls (a repeated request would add twice); parallel requests (each answer is the whole cart and they can arrive out of order); relying on the server's cart hash alone (safe, but the user would tap "Yes" on an amount that is no longer true).
+
+## D-45 · Folded steps, and a chat that stays at its end · 2026-12-25
+Decision: a finished reply's tool steps fold into one line that opens on click; a reply watched live keeps the height it had, so folding moves nothing above it. Sending a message scrolls to the end at once, not only when new content arrives: a tapped button takes the focus and can move the list a little, and that scroll, reported later, read as the reader scrolling away (on a phone the second "Yes" stayed below the screen).
+Alternatives: `preventScroll` on every focus call (one missed call brings the bug back); always following new content (pulls a reader away from what they are reading).
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
