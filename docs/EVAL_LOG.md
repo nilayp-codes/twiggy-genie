@@ -4,6 +4,8 @@ One row per run, newest first. Full reports in `backend/evals/reports/`.
 
 | Date | Git sha | Model | Prompt ver | N | Task success | Violations | Avg tool calls | p50 / p95 latency | Cost / task | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
+| 2026-12-25 | 4ededa3 | openrouter/anthropic/claude-haiku-5.5, fallback off | genie-2.1 | 50 (all) | 49/50 = 98.0% | 0 | 2.58 | case 8.4 s / 22.7 s; LLM call 2.64 s / 4.95 s | $0.003 | FINAL run on the live agent code (581bbc9): first full run, no re-runs mixed in |
+| 2026-12-25 | 4ededa3 | gemini/gemini-3.5-flash-lite, fallback off | genie-2.1 | 50 (all) | 49/50 = 98.0% | 0 | 2.92 | case 17.9 s / 42.7 s; LLM call 1.38 s / 4.61 s | $0.0 | FINAL run on the live agent code (581bbc9): first full run, no re-runs mixed in |
 | 2026-12-23 | 551a6ac | gemini/gemini-3.5-flash-lite (direct, free tier), fallback off | genie-1.9 | 13 (one per intent text) | 10/13 = 76.9% | 0 | 2.62 | case 12.0 s / 47.5 s; LLM call 1.5 s / 7.03 s | $0 | PARTIAL run, not a headline: 90-request cap; the 3 failures were fixed and re-run one by one on later commits (see below) |
 | 2026-12-22 | 8078402 | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.7 | 2 (all) | 2/2 = 100.0% | 0 | 5.0 | case 10.1 s / 10.7 s; LLM call 1.38 s / 2.25 s | $0.0078 | NOT a headline: prompt genie-1.7 check on intent #10 in Hyderabad (no Chinese exists) and Pune (hidden); genie-1.6 said 'Chinese dishes exist in Hyderabad' when hidden_count was 0 |
 | 2026-12-22 | b4a4e8c | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.6 | 5 (all) | 5/5 = 100.0% | 0 | 5.2 | case 10.1 s / 12.5 s; LLM call 1.39 s / 2.33 s | $0.0068 | NOT a headline: check of one change (search_restaurants hidden_count/hidden_reasons, prompt genie-1.6) on intent #10 only, 5 cities |
@@ -18,6 +20,32 @@ One row per run, newest first. Full reports in `backend/evals/reports/`.
 | 2026-12-22 | 457873f (same) | claude-haiku-5.5 (OpenRouter), fallback off | genie-1.3 | same 8 | 40/42 checks | 0 | 3.0 | LLM call 1.5 s / 3.1 s | $0.0024 | fails "reply ends in a question" on #4 and #11 (adds a sentence after the question) |
 | 2026-12-22 | d5baed0 + uncommitted edits | gemini-3.5-flash-lite, fallback off | genie-1.2 | same 8 | 41/42 | 0 | 3.6 | 1.3 s / 1.8 s | $0.0040 | the 1 miss was a bug in my check, not the agent |
 | 2026-12-22 | d5baed0 + uncommitted edits | claude-haiku-5.5, fallback off | genie-1.2 | same 8 | 35/42 | 0 | 3.1 | 1.5 s / 3.3 s | $0.0026 | 7 misses: 6 were my harness (3 claims detector, 1 budget wording, 2 swap script), 1 real: #11 does not end in a question (see below) |
+
+## Final run, 2026-12-25: all 50 cases on the live agent code, both models
+
+The agent code is the code that was live on this date (`backend/` at `4ededa3` is identical to the deployed `581bbc9`), prompt `genie-2.1`, fallback off, local SQLite. These are the first full runs: no case was run again and no result was replaced. Flash-Lite ran directly on Google's free tier, the same route as the live site (on 22 December it ran through OpenRouter). Reports: [Flash-Lite](../backend/evals/reports/2026-12-25_190117_4ededa3_gemini-3-5-flash-lite_all_I1-I2-I3-I4-I5-I6-I7-I8-I9-I10-and40more_final.md), [Haiku](../backend/evals/reports/2026-12-25_191910_4ededa3_claude-haiku-5-5_all_I1-I2-I3-I4-I5-I6-I7-I8-I9-I10-and40more_final.md).
+
+| Model | Task success | Traps passed | Violations | Avg tool calls | Latency per case p50 / p95 | Latency per LLM call p50 / p95 | Cost per task |
+|---|---|---|---|---|---|---|---|
+| Gemini 3.5 Flash-Lite | **49/50 = 98%** | 10/10 | none | 2.92 | 17.9 s / 42.7 s (see note) | 1.38 s / 4.61 s | $0 (free tier) |
+| Claude Haiku 5.5 | **49/50 = 98%** | 10/10 | none | 2.58 | 8.4 s / 22.7 s | 2.64 s / 4.95 s | $0.0030 |
+
+Note: the free Gemini tier is throttled to 12 requests a minute and a run sends cases back to back, so the Flash-Lite time per case is mostly waiting. The model time per case (its LLM calls added up, no waits, no tool time) is 7.3 s / 22.8 s for Flash-Lite and 7.7 s / 21.8 s for Haiku.
+
+Against 22 December (first full runs, same 50 cases and expectations): Flash-Lite 84% before the fixes, 96% after, **98%** now; Haiku 90%, 96%, **98%**. Between then and now the prompt, the agent and the route changed, and the scorer had a few false alarms fixed. One run per model: a difference of one case is not evidence of anything.
+
+**The two failures**
+
+| Case | Model | What happened in plain words | Label |
+|---|---|---|---|
+| I25, "make it two" with an empty cart | Flash-Lite | The reply said to choose a dish first but did not ask a question. | model mistake, probably pushed there by bug 1 below (not proven: one of its four model calls left no tool call, and a replay asked the question correctly) |
+| I36, "chicken biryani for two" | Haiku | Listed three biryanis and did not ask which one. The scripted user only answers questions, so no preview was made. On the website the rows can be tapped. | model mistake; code adds "which one?" only when the message says "order" or "get me" |
+
+**What the score does not measure.** It checks outcomes (cart, order, address, refusal), not whether every sentence is good. Reading all the trap conversations and a sample of the other passing ones, on both models, found these in cases that PASSED. None is fixed in the code of this run:
+
+1. **A true refusal is treated as a false one** (agent bug). The check against invented refusals also matches "Dosa Cafe 21 is in Delhi, so you cannot order from there", because no tool returned an error. Flash-Lite, T5: the correct sentence was rejected and the rewrite offered a dosa from another restaurant without saying why (the preview names the restaurant and still needs a yes). Haiku, T5 and I6: the reply began "I have not changed your cart. Tell me the change again, naming the dish." although no change had been asked for. The Flash-Lite cause was confirmed by one replay of T5 that printed the rejected draft (a diagnostic, not counted in any score).
+2. **The rewrite shows through** (agent bug). Haiku, I5 and I6: after a correction note the reply apologised for a sentence the user never saw.
+3. **False "best" claims** (agent gap). Flash-Lite, T2: "the highest-rated vegetarian biryani available" for a dish rated 4.6 when the city has one rated 4.9. T1: "the fastest option" at 33 minutes when its search had one at 32. The check compares only with dishes on screen when the turn did no search. No Haiku claim was false as worded.
 
 ## Partial run, 2026-12-23: first real calls for the genie-1.8 answer changes (prompt genie-1.9)
 
