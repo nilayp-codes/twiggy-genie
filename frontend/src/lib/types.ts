@@ -2,13 +2,32 @@
 
 export type Diet = "veg" | "jain" | "eggetarian" | "nonveg";
 
+export type VegType = "veg" | "egg" | "nonveg";
+
 export type CartItem = {
   dish_id: string;
   name: string;
   price: number;
   qty: number;
   line_total: number;
+  veg_type?: VegType | null; // missing on previews saved before it existed
 };
+
+/** A dish a reply offers; `line` is the line of the reply's text that its row replaces. */
+export type OptionData = {
+  number: number;
+  dish_id: string;
+  name: string;
+  restaurant: string;
+  price: number;
+  eta_min: number | null;
+  veg_type: VegType | null;
+  extra: string;
+  line: string;
+};
+
+/** A button under the newest reply: tapping it sends `message` as a chat message. */
+export type QuickReply = { label: string; message: string };
 
 export type Cart = {
   restaurant_id: string | null;
@@ -75,6 +94,8 @@ export type Message = {
   tools: ToolTrace[];
   preview: PreviewCardData | null;
   confirm_total?: number | null; // this reply asked for the second "yes" on this amount
+  options?: OptionData[];
+  quick?: QuickReply[];
 };
 
 export type ConversationSummary = {
