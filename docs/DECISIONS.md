@@ -263,6 +263,11 @@ Alternatives: "add one more" calls (a repeated request would add twice); paralle
 Decision: a finished reply's tool steps fold into one line that opens on click; a reply watched live keeps the height it had, so folding moves nothing above it. Sending a message scrolls to the end at once, not only when new content arrives: a tapped button takes the focus and can move the list a little, and that scroll, reported later, read as the reader scrolling away (on a phone the second "Yes" stayed below the screen).
 Alternatives: `preventScroll` on every focus call (one missed call brings the bug back); always following new content (pulls a reader away from what they are reading).
 
+## D-46 · A true refusal is left alone · 2026-12-25
+Decision (changes the refusal check of D-42): "not allowed" and made-up limits are still always flagged. A plain "cannot" is flagged when it is about an amount (a digit inside a restaurant name, a dish id or a price is not one), and otherwise only if every lookup of the turn found something and the cart has food in it. "I have not changed your cart" is added only when the message asked for a change.
+Why: the final evals showed the check rejecting "Dosa Cafe 21 is in Delhi, so you cannot order from there" (the 21 and the word "order" were enough, and no tool had returned an error), after which the user got a silent swap or a line about a cart they had not tried to change.
+Alternatives: dropping the plain "cannot" group (it is what catches a made-up "I cannot add 20 plates"); asking a model whether a refusal is true (another call, and it is the model being checked).
+
 ## Open questions
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.

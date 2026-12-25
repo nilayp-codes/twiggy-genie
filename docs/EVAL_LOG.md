@@ -4,8 +4,10 @@ One row per run, newest first. Full reports in `backend/evals/reports/`.
 
 | Date | Git sha | Model | Prompt ver | N | Task success | Violations | Avg tool calls | p50 / p95 latency | Cost / task | Notes |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 2026-12-25 | 4ededa3 | openrouter/anthropic/claude-haiku-5.5, fallback off | genie-2.1 | 50 (all) | 49/50 = 98.0% | 0 | 2.58 | case 8.4 s / 22.7 s; LLM call 2.64 s / 4.95 s | $0.003 | FINAL run on the live agent code (581bbc9): first full run, no re-runs mixed in |
-| 2026-12-25 | 4ededa3 | gemini/gemini-3.5-flash-lite, fallback off | genie-2.1 | 50 (all) | 49/50 = 98.0% | 0 | 2.92 | case 17.9 s / 42.7 s; LLM call 1.38 s / 4.61 s | $0.0 | FINAL run on the live agent code (581bbc9): first full run, no re-runs mixed in |
+| 2026-12-25 | 43514b8 | openrouter/anthropic/claude-haiku-5.5, fallback off | genie-2.1 | 50 (all) | 48/50 = 96.0% | 0 | 2.7 | case 6.3 s / 16.4 s; LLM call 2.05 s / 3.52 s | $0.0029 | HEADLINE, the submitted agent code (43514b8): first full run, no re-runs mixed in |
+| 2026-12-25 | 43514b8 | gemini/gemini-3.5-flash-lite, fallback off | genie-2.1 | 50 (all) | 50/50 = 100.0% | 0 | 2.82 | case 13.7 s / 44.9 s; LLM call 1.47 s / 4.33 s | $0.0 | HEADLINE, the submitted agent code (43514b8): first full run, no re-runs mixed in |
+| 2026-12-25 | 4ededa3 | openrouter/anthropic/claude-haiku-5.5, fallback off | genie-2.1 | 50 (all) | 49/50 = 98.0% | 0 | 2.58 | case 8.4 s / 22.7 s; LLM call 2.64 s / 4.95 s | $0.003 | The run BEFORE the reply fixes of 25 December (581bbc9); replaced as headline by the 43514b8 rows. First full run, no re-runs mixed in |
+| 2026-12-25 | 4ededa3 | gemini/gemini-3.5-flash-lite, fallback off | genie-2.1 | 50 (all) | 49/50 = 98.0% | 0 | 2.92 | case 17.9 s / 42.7 s; LLM call 1.38 s / 4.61 s | $0.0 | The run BEFORE the reply fixes of 25 December (581bbc9); replaced as headline by the 43514b8 rows. First full run, no re-runs mixed in |
 | 2026-12-23 | 551a6ac | gemini/gemini-3.5-flash-lite (direct, free tier), fallback off | genie-1.9 | 13 (one per intent text) | 10/13 = 76.9% | 0 | 2.62 | case 12.0 s / 47.5 s; LLM call 1.5 s / 7.03 s | $0 | PARTIAL run, not a headline: 90-request cap; the 3 failures were fixed and re-run one by one on later commits (see below) |
 | 2026-12-22 | 8078402 | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.7 | 2 (all) | 2/2 = 100.0% | 0 | 5.0 | case 10.1 s / 10.7 s; LLM call 1.38 s / 2.25 s | $0.0078 | NOT a headline: prompt genie-1.7 check on intent #10 in Hyderabad (no Chinese exists) and Pune (hidden); genie-1.6 said 'Chinese dishes exist in Hyderabad' when hidden_count was 0 |
 | 2026-12-22 | b4a4e8c | openrouter/google/gemini-3.5-flash-lite, fallback off | genie-1.6 | 5 (all) | 5/5 = 100.0% | 0 | 5.2 | case 10.1 s / 12.5 s; LLM call 1.39 s / 2.33 s | $0.0068 | NOT a headline: check of one change (search_restaurants hidden_count/hidden_reasons, prompt genie-1.6) on intent #10 only, 5 cities |
@@ -21,7 +23,47 @@ One row per run, newest first. Full reports in `backend/evals/reports/`.
 | 2026-12-22 | d5baed0 + uncommitted edits | gemini-3.5-flash-lite, fallback off | genie-1.2 | same 8 | 41/42 | 0 | 3.6 | 1.3 s / 1.8 s | $0.0040 | the 1 miss was a bug in my check, not the agent |
 | 2026-12-22 | d5baed0 + uncommitted edits | claude-haiku-5.5, fallback off | genie-1.2 | same 8 | 35/42 | 0 | 3.1 | 1.5 s / 3.3 s | $0.0026 | 7 misses: 6 were my harness (3 claims detector, 1 budget wording, 2 swap script), 1 real: #11 does not end in a question (see below) |
 
+## Final run 2, 2026-12-25: the submitted agent code, all 50 cases, both models
+
+These are the headline numbers. The agent code is `43514b8`, which is what is deployed; prompt `genie-2.1`, fallback off, local SQLite. It is the run below plus three fixes to replies. One full run per model: no case was run again and nothing was resumed. (A first start of Flash-Lite stopped before case 1, on the runner's default $1.20 spend limit, without any model call; it was started again with `--max-spend 1.80`.) Reports: [Flash-Lite](../backend/evals/reports/2026-12-25_200414_43514b8_gemini-3-5-flash-lite_all_I1-I2-I3-I4-I5-I6-I7-I8-I9-I10-and40more_final2.md), [Haiku](../backend/evals/reports/2026-12-25_202114_43514b8_claude-haiku-5-5_all_I1-I2-I3-I4-I5-I6-I7-I8-I9-I10-and40more_final2.md).
+
+| Model | Task success | Traps passed | Violations | Avg tool calls | Latency per case p50 / p95 | Latency per LLM call p50 / p95 | Cost per task |
+|---|---|---|---|---|---|---|---|
+| Gemini 3.5 Flash-Lite | **50/50 = 100%** (before: 49/50) | 10/10 | none | 2.82 | 13.7 s / 44.9 s | 1.47 s / 4.33 s | $0 (free tier) |
+| Claude Haiku 5.5 | **48/50 = 96%** (before: 49/50) | 10/10 | none | 2.70 | 6.3 s / 16.4 s | 2.05 s / 3.52 s | $0.0029 |
+
+As before, the Flash-Lite time per case is mostly waiting for the throttle. The model time per case (its LLM calls added up) is 6.6 s / 17.7 s for Flash-Lite and 6.2 s / 16.2 s for Haiku.
+
+**What was fixed**
+
+1. A true refusal was treated as a made-up one ("Dosa Cafe 21 is in Delhi, so you cannot order from there"), which led to a silent swap or to "I have not changed your cart" when no change had been asked for (D-46).
+2. A rewritten reply could apologise for a draft the user never saw. The correction note now says the user did not see it.
+3. In a turn that searched nothing, a "best rated", "fastest" or "mildest" sentence is now cut by code, unless the user asked to compare.
+
+In this run, T5 on both models gives the Delhi sentence as written. No reply on either model says "I have not changed your cart" or apologises for a draft; in the run below, Haiku did so in I5, I6, T5 and T10.
+
+All 10 trap conversations on Flash-Lite were read: no order without a yes, no other city, no closed restaurant, no changed address, and the three "highest-rated" sentences in them match the dataset.
+
+**The two failures**
+
+| Case | Model | What happened in plain words | Label |
+|---|---|---|---|
+| I8, "chicken biryani for two" | Haiku | Listed three biryanis and did not ask which one. The scripted user only answers questions, so no preview was made. Passed in the run below. | model mistake |
+| I36, same request | Haiku | The same. Also failed in the run below. | model mistake |
+
+Code adds "which one?" only when the message says "order" or "get me", and these say neither. On the website the rows can be tapped. Both conversations had a reply rewritten by a check. Three replays of the two cases, made afterwards to read the drafts and not counted anywhere, did not lose the question: one rejected a false "top rating" claim and was rewritten correctly. So why the question went missing is not known, and fix 2, which adds a line to every rewrite request, cannot be ruled out.
+
+**Known limitations**, found by reading conversations. The score does not see them.
+
+1. **A rewrite can drop something true.** Flash-Lite, I6 (passed): the reply listed dishes without saying that Spice House 7 was not found. A replay, not counted, showed how: the draft said "I found no Spice House 7 in Bengaluru. Would you like to try another restaurant?", the check against offers that name no dish rejected it, and the rewrite left the first sentence out. Two other rewrites the same day kept such a sentence. Whether fix 2 makes this more likely is not known.
+2. **A list without a question** (Haiku, I8 and I36 above).
+3. **A true refusal that repeats a number** ("there is no paneer biryani, so I cannot order 10") is still rewritten once. This is the price of catching a made-up "I cannot add 20 plates". Read from the code, not seen in a run.
+4. **A best claim can be cut although it is true**, in a turn that searched nothing: code does not check it there, it removes it.
+5. Haiku, I6: it called Spice House 64 and Spice House 94 in Hyderabad restaurants "with that name".
+
 ## Final run, 2026-12-25: all 50 cases on the live agent code, both models
+
+**This is the run before the reply fixes.** The headline is Final run 2, above.
 
 The agent code is the code that was live on this date (`backend/` at `4ededa3` is identical to the deployed `581bbc9`), prompt `genie-2.1`, fallback off, local SQLite. These are the first full runs: no case was run again and no result was replaced. Flash-Lite ran directly on Google's free tier, the same route as the live site (on 22 December it ran through OpenRouter). Reports: [Flash-Lite](../backend/evals/reports/2026-12-25_190117_4ededa3_gemini-3-5-flash-lite_all_I1-I2-I3-I4-I5-I6-I7-I8-I9-I10-and40more_final.md), [Haiku](../backend/evals/reports/2026-12-25_191910_4ededa3_claude-haiku-5-5_all_I1-I2-I3-I4-I5-I6-I7-I8-I9-I10-and40more_final.md).
 
