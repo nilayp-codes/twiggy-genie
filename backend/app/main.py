@@ -12,7 +12,7 @@ from app.agent.mcp_client import McpToolClient
 from app.agent.web_turn import ChatRuntime
 from app.config import get_settings
 from app.db import init_db
-from app.guards import BodyLimit
+from app.guards import BodyLimit, RejectNulls
 from app.mcp_server import create_mcp_app
 from app.ratelimit import RateLimiter, Slots
 from app.routes import auth, cart, catalog, chat, eval_token, health, orders, orders_stream, profile, restaurants
@@ -51,6 +51,7 @@ def create_app() -> FastAPI:
     app.state.summary_cache = {}
     app.state.eval_limiter = RateLimiter(settings.rate_limit_eval_token_per_min)
     # The last middleware added runs first: CORS stays outside, so the browser can read a refusal.
+    app.add_middleware(RejectNulls)
     app.add_middleware(BodyLimit)
     app.add_middleware(
         CORSMiddleware,

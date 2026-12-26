@@ -18,7 +18,8 @@ from starlette.applications import Starlette
 from app.auth import decode_token
 from app.config import get_settings
 from app.db import SessionLocal
-from app.errors import DomainError
+from app.errors import DomainError, ErrorCode
+from app.guards import NUL_MESSAGE, has_nul
 from app.mcp_tools import TOOLS, WORKFLOW
 from app.models import User
 
@@ -71,12 +72,17 @@ class TwiggyServer(MCPServer):
     The SDK's own error text is prefixed ("Error executing tool x: ..."), so it would not be JSON.
     """
 
-    async def call_tool(self, *args: Any, **kwargs: Any) -> Any:
+    async def call_tool(self, name: str, arguments: dict[str, Any], *args: Any, **kwargs: Any) -> Any:
+        if has_nul(arguments):  # before any tool: Postgres would turn it into INTERNAL_ERROR
+            return _failed(DomainError(ErrorCode.INVALID_INPUT, NUL_MESSAGE).to_dict())
         try:
-            return await super().call_tool(*args, **kwargs)
+            return await super().call_tool(name, arguments, *args, **kwargs)
         except ToolError as exc:
-            text = json.dumps(error_payload(exc))
-            return CallToolResult(content=[TextContent(type="text", text=text)], is_error=True)
+            return _failed(error_payload(exc))
+
+
+def _failed(payload: dict[str, Any]) -> CallToolResult:
+    return CallToolResult(content=[TextContent(type="text", text=json.dumps(payload))], is_error=True)
 
 
 def _allowed_hosts() -> list[str]:

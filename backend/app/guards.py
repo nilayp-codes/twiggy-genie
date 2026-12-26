@@ -4,6 +4,8 @@ Plain ASGI on purpose: a BaseHTTPMiddleware would sit between the app and its st
 and order SSE, MCP). Here only the request body is read; responses go straight out.
 """
 
+import json
+
 from starlette.requests import ClientDisconnect
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -52,6 +54,59 @@ def replay(body: bytes, receive: Receive) -> Receive:
 async def refuse(error: DomainError, status: int, scope: Scope, receive: Receive, send: Send) -> None:
     headers = {"Connection": "close"} if status == 413 else {}  # do not keep taking in the rest of it
     await JSONResponse(error.to_dict(), status_code=status, headers=headers)(scope, receive, send)
+
+
+NUL_MESSAGE = "Text may not contain the null character."
+
+
+def has_nul(value: object) -> bool:
+    """Is there a null character in any string or key of this JSON value? Postgres cannot store one, so
+    letting it through ends as a 500. A loop, not recursion: the value may be nested very deeply."""
+    todo = [value]
+    while todo:
+        item = todo.pop()
+        if isinstance(item, str) and "\x00" in item:
+            return True
+        if isinstance(item, dict):
+            todo.extend(item.keys())
+            todo.extend(item.values())
+        elif isinstance(item, list):
+            todo.extend(item)
+    return False
+
+
+def _json_has_nul(body: bytes) -> bool:
+    if b"\\u0000" not in body and b"\x00" not in body:  # nearly every request: no need to parse
+        return False
+    try:
+        return has_nul(json.loads(body))
+    except (ValueError, RecursionError):
+        return False  # not JSON: the route gives its own refusal
+
+
+class RejectNulls:
+    """422 for a null character in the path, the query string or a JSON body. /mcp bodies are left to
+    the tool call, which answers with a tool error that a model can read (mcp_server.py)."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        query = scope["query_string"]
+        found = "\x00" in scope["path"] or b"%00" in query or b"\x00" in query
+        if not found and scope["path"].rstrip("/") != "/mcp":
+            try:
+                body = await read_body(receive, MAX_BODY_BYTES)
+            except ClientDisconnect:
+                return
+            body = body or b""  # None cannot happen: BodyLimit runs first
+            found = _json_has_nul(body)
+            receive = replay(body, receive)
+        if found:
+            return await refuse(DomainError(ErrorCode.INVALID_INPUT, NUL_MESSAGE), 422, scope, receive, send)
+        await self.app(scope, receive, send)
 
 
 class BodyLimit:
