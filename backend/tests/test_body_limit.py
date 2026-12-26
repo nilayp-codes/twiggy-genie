@@ -1,5 +1,6 @@
 """No request body over 64 KB is taken in, on any route or /mcp."""
 
+import socket
 from collections.abc import Iterator
 from typing import Any
 
@@ -7,8 +8,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.guards import MAX_BODY_BYTES, BodyLimit
+from app.main import create_app
 from tests.conftest import make_token
 from tests.mcp_http import HEADERS, rpc
+from tests.test_chat import serving
 
 CHUNK = 16 * 1024
 
@@ -45,7 +48,6 @@ async def never(scope: Any, receive: Any, send: Any) -> None:
 async def test_a_declared_length_over_the_limit_is_refused_without_reading_a_byte() -> None:
     sent, taken = await drive(BodyLimit(never), "/api/chat", 10_000, content_length=200 * 1024 * 1024)
     assert sent[0]["status"] == 413 and taken == 0
-    assert (b"connection", b"close") in sent[0]["headers"]
 
 
 @pytest.mark.anyio
@@ -108,3 +110,18 @@ def test_a_body_at_the_limit_still_works(client: TestClient) -> None:
     body += b" " * (MAX_BODY_BYTES - len(body))  # JSON allows trailing space
     r = client.post("/mcp", content=body, headers={**HEADERS, "Authorization": f"Bearer {token}"})
     assert r.status_code == 200
+
+
+@pytest.mark.parametrize("chunked", [False, True])
+def test_a_client_still_sending_gets_to_read_the_413(chunked: bool) -> None:
+    """Over a real socket: closing the connection here would reset the sender before it read anything."""
+    piece, size = b"a" * 65536, 8 * 1024 * 1024
+    frame = f"{len(piece):x}\r\n".encode() + piece + b"\r\n" if chunked else piece
+    length = "Transfer-Encoding: chunked" if chunked else f"Content-Length: {size}"
+    head = f"POST /api/chat HTTP/1.1\r\nHost: localhost\r\n{length}\r\n\r\n".encode()
+    with serving(create_app()) as (running, _):
+        with socket.create_connection(("127.0.0.1", int(running.url.rsplit(":", 1)[1])), timeout=30) as sock:
+            sock.sendall(head)
+            for _ in range(size // len(piece)):
+                sock.sendall(frame)
+            assert sock.recv(100).startswith(b"HTTP/1.1 413")

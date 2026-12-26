@@ -52,8 +52,9 @@ def replay(body: bytes, receive: Receive) -> Receive:
 
 
 async def refuse(error: DomainError, status: int, scope: Scope, receive: Receive, send: Send) -> None:
-    headers = {"Connection": "close"} if status == 413 else {}  # do not keep taking in the rest of it
-    await JSONResponse(error.to_dict(), status_code=status, headers=headers)(scope, receive, send)
+    # The connection stays open on purpose: uvicorn throws away whatever still arrives, without keeping
+    # it. Closing here resets a client that is still sending, and it never gets to read the refusal.
+    await JSONResponse(error.to_dict(), status_code=status)(scope, receive, send)
 
 
 NUL_MESSAGE = "Text may not contain the null character."
