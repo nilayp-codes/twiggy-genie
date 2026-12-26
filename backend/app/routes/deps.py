@@ -1,5 +1,7 @@
 """Shared route dependencies: who is calling, and how often."""
 
+import ipaddress
+
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -32,19 +34,31 @@ def enforce(limiter: RateLimiter, key: str) -> None:
         )
 
 
-def _client_ip(request: Request) -> str:
-    # Behind Render's proxy uvicorn takes this from X-Forwarded-For, which a client can spoof:
-    # the per-IP limits slow down careless abuse, they are not a security boundary.
-    return request.client.host if request.client else "unknown"
+def client_ip(request: Request) -> str:
+    """The visitor's address, for the per-IP limits.
+
+    Public traffic on Render passes through Cloudflare, which sets CF-Connecting-IP to the address that
+    connected to it and refuses a request that brings its own (403, error 1000), so a visitor cannot
+    choose it (D-47). X-Forwarded-For can be chosen: Cloudflare only appends to it, and uvicorn reads
+    the first entry. Without the header (local runs) we keep that reading, never the proxy's address:
+    that would put every visitor under one limit.
+    """
+    try:
+        ip = ipaddress.ip_address(request.headers.get("cf-connecting-ip", "").strip())
+    except ValueError:
+        return request.client.host if request.client else "unknown"
+    if ip.version == 6:  # one home or phone is given a whole /64, so count that as one visitor
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False).network_address)
+    return str(ip)
 
 
 def limit_auth(request: Request) -> None:
-    enforce(request.app.state.auth_limiter, _client_ip(request))
+    enforce(request.app.state.auth_limiter, client_ip(request))
 
 
 def limit_summary(request: Request) -> None:
-    enforce(request.app.state.summary_limiter, _client_ip(request))
+    enforce(request.app.state.summary_limiter, client_ip(request))
 
 
 def limit_eval_token(request: Request) -> None:
-    enforce(request.app.state.eval_limiter, _client_ip(request))
+    enforce(request.app.state.eval_limiter, client_ip(request))
