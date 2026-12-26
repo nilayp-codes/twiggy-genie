@@ -36,6 +36,13 @@ class RateLimiter:
             calls.append(now)
             return None
 
+    def undo(self, key: str) -> None:
+        """Take back the newest counted call: it turned out not to be the kind being limited."""
+        with self._lock:
+            calls = self._calls.get(key)
+            if calls:
+                calls.pop()
+
 
 class Slots:
     """A cap on things running at once. Only used on the event loop, so it needs no lock."""

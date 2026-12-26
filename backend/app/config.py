@@ -32,6 +32,7 @@ class Settings(BaseSettings):
 
     # In-memory rate limits, per minute (D-28). They reset when the server restarts.
     rate_limit_auth_per_min: int = 20  # signup + login, per IP
+    rate_limit_login_fail_per_min: int = 20  # wrong passwords, per email, from anywhere
     rate_limit_chat_per_min: int = 15  # chat messages, per user
     rate_limit_chat_ip_per_min: int = 30  # and per visitor address, so more accounts buy no more (D-48)
     rate_limit_chat_ip_per_day: int = 150

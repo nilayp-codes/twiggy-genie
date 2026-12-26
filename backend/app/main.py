@@ -41,6 +41,7 @@ def create_app() -> FastAPI:
     app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
     app.state.chat = runtime
     app.state.order_streams = orders_stream.StreamRuntime()
+    app.state.login_limiter = RateLimiter(settings.rate_limit_login_fail_per_min)
     app.state.chat_limiter = RateLimiter(settings.rate_limit_chat_per_min)
     app.state.chat_ip_limiter = RateLimiter(settings.rate_limit_chat_ip_per_min)
     app.state.chat_day_limiter = RateLimiter(settings.rate_limit_chat_ip_per_day, window_s=24 * 3600)
