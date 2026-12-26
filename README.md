@@ -3,7 +3,7 @@
 Twiggy Genie is food ordering by chat. I built three things on one backend: a commerce API, a remote MCP server that exposes it to outside assistants, and a web agent called Genie that orders through the same MCP tools. It runs on the contest dataset (120 restaurants and 3,000 dishes in six Indian cities). The rules about allergies, diet and confirming an order are enforced in server code, not in a prompt.
 
 - **Live app:** <https://trytwiggygenie.vercel.app>
-- **API:** <https://twiggy-genie-api-bz6h.onrender.com> (MCP at `/mcp`)
+- **API:** <https://twiggy-genie-api-bz6h.onrender.com/docs> (REST docs; the MCP server is at `/mcp` on the same host)
 
 <p>
   <img src="docs/img/s26-desktop-preview.png" alt="Desktop: chat with an order preview and the cart" width="640">
