@@ -99,4 +99,4 @@ Claude Desktop's config file only starts local (stdio) programs, and its Connect
 4. Try: "Find a dosa place near me, add one to the cart and preview the order." It should stop at the preview and ask for your yes.
 
 If a tool call says the token is invalid, get a fresh token (an eval token is a new user each time, with its own cart and orders). The token is a secret: keep the config file out of the repo.
-Checked on 2026-12-21 against the live URL by running `npx mcp-remote@latest <url>/mcp --header "Authorization:${AUTH_HEADER}"` as a stdio program: it connected, listed the 12 tools and `get_profile` returned the profile. Not yet checked inside the Claude Desktop app itself.
+Checked on 2026-12-21 against the live URL by running `npx mcp-remote@latest <url>/mcp --header "Authorization:${AUTH_HEADER}"` as a stdio program: it connected, listed the 12 tools and `get_profile` returned the profile. On 2026-12-26 it was used inside Claude Desktop with the config above, against the live server: profile, search, a peanut dish refused with `ALLERGEN_CONFLICT`, a preview, and a full order placed after a yes.

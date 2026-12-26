@@ -6,7 +6,8 @@ How Twiggy Genie is put together: components, request path, data model and trade
 ```
  ┌─────────────────────────┐        ┌──────────────────────────────┐
  │ Any MCP client          │        │  Genie web app (Next.js)     │
- │ (MCP Inspector, ...)    │        │  chat · tool trace · cart    │
+ │ (Inspector, Claude      │        │  chat · tool trace · cart    │
+ │  Desktop via mcp-remote)│        │                              │
  └───────────┬─────────────┘        └──────────────┬───────────────┘
              │ MCP Streamable HTTP                 │ REST + SSE (JWT)
              │ Bearer <user token>                 │
