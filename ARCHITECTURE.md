@@ -5,28 +5,30 @@ How Twiggy Genie is put together: components, request path, data model and trade
 ## Diagram
 ```
  ┌─────────────────────────┐        ┌──────────────────────────────┐
- │ Claude Desktop / Cursor │        │  Genie web app (Next.js)     │
- │ / MCP Inspector         │        │  chat · tool trace · cart    │
+ │ Any MCP client          │        │  Genie web app (Next.js)     │
+ │ (MCP Inspector, ...)    │        │  chat · tool trace · cart    │
  └───────────┬─────────────┘        └──────────────┬───────────────┘
-             │ MCP Streamable HTTP                  │ REST + SSE (JWT)
-             │ Bearer <user token>                  │
- ┌───────────▼──────────────────────────────────────▼───────────────┐
- │                    FastAPI backend (one service)                 │
+             │ MCP Streamable HTTP                 │ REST + SSE (JWT)
+             │ Bearer <user token>                 │
+ ┌───────────▼─────────────────────────────────────▼────────────────┐
+ │                 FastAPI backend (one service)                    │
  │                                                                  │
  │  /mcp  MCP server ◄───── MCP client ◄── Genie agent loop         │
- │   8 tools (thin)          (user token)   LiteLLM → Gemini /      │
- │        │                                 fallback model          │
- │        ▼                                                          │
+ │   8 required tools        (user token)   LiteLLM → Gemini /      │
+ │   + 4 extra (thin)                       fallback model          │
+ │        │                                                         │
+ │        ▼                                                         │
  │  Service layer: catalog · ETA · cart · confirmation · orders     │
- │                 guardrails (allergen, diet, budget, closed,       │
- │                 ownership)   simulator = f(timestamps, now)       │
+ │                 reorder · accounts                               │
+ │                 guardrails (allergen, diet, closed)              │
+ │                 simulator = f(timestamps, now)                   │
  │                                                                  │
- │  /api/auth  /api/eval/token  /api/chat (SSE)  /api/cart, /orders  │
- │  /api/orders/{id}/stream (SSE)                                   │
+ │  REST: /api/auth  /api/eval/token  /api/profile  /api/restaurants│
+ │        /api/catalog  /api/cart  /api/orders  (+ /{id}/stream SSE)│
+ │        /api/chat (SSE)  /api/conversations  /health  /ping       │
  └───────────────────────────────┬──────────────────────────────────┘
                                  ▼
-                     Postgres (Neon): users, restaurants, dishes,
-                     carts, cart_items, confirmations, orders, conversations, messages
+                     Postgres (Neon; SQLite locally)
 ```
 
 ## Request path: "order something spicy under ₹300, veg, no peanuts"
@@ -37,11 +39,41 @@ How Twiggy Genie is put together: components, request path, data model and trade
 5. User says "yes" → the agent's confirm gate checks the previous turn showed that preview → `place_order(id)` → server checks id, expiry, cart hash, guardrails → order.
 6. The order card follows `GET /api/orders/{id}/stream` until the order is delivered or cancelled.
 
+## Guardrails
+They are plain Python in `backend/app/services/`, so REST, `/mcp` and Genie all pass through them. `guardrails.py` holds the diet, allergen and closed rules; they run at `add_to_cart`, again at `preview_order` and again at `place_order`.
+
+| Rule | What the server does |
+|---|---|
+| Allergens | A dish tagged with one of the user's allergens is refused (`ALLERGEN_CONFLICT`); search and menus leave it out and count it as hidden |
+| Diet | `veg`: veg dishes. `jain`: veg dishes marked Jain-friendly. `eggetarian`: veg and egg. `nonveg`: everything. Otherwise `DIET_CONFLICT` |
+| Closed restaurant | `is_open == false` refuses the order; opening hours are shown, not enforced (D-6) |
+| City | A dish or restaurant in another city cannot be added |
+| One restaurant per cart | A second restaurant needs `replace_cart=true` |
+| Quantity | 1 to 50 per dish |
+| Ownership | Carts, confirmations, orders and chats are looked up by the user id in the token; someone else's looks like an unknown one |
+| Budget | A warning only, never a block |
+| Above Rs 2,000 | `place_order` also needs `confirm_high_value=true` |
+
+## Delivery time and order status
+**Delivery time** = the longest prep time in the cart + travel + 5 minutes for pickup. Travel is the straight-line distance from the restaurant to the user at 18 km/h, rounded up to whole minutes (`services/eta.py`).
+
+**Status** is not stored. `services/simulator.py` computes it from the time since the order was placed, so a restart changes nothing and no background job is needed.
+
+| Minutes after placing | Status |
+|---|---|
+| 0 to 1 | PLACED |
+| 1 to 3 | ACCEPTED |
+| 3 to the prep time | PREPARING |
+| then, for the travel time | OUT_FOR_DELIVERY |
+| after that | DELIVERED |
+
+An order can be cancelled only while PLACED or ACCEPTED. `SIM_SPEED` speeds up only the part after minute 3, so the cancel window stays 3 real minutes (D-19); the live site uses 10.
+
 ## Genie agent and the confirmation gate
 Genie is a hand-written loop (`backend/app/agent/`). One user message is one call: `run_turn(state, text)`. The whole conversation lives in one JSON-serialisable state object (history, the user's profile, the limits they stated, the open preview, an open cancel question), so any server instance can continue it.
 
 - **Tools.** The agent is an MCP client of our own `/mcp`, signed in as the user. The model sees the tools exactly as `tools/list` describes them, except `place_order` and `cancel_order`, plus a local `request_cancel`. It can add to the cart and ask for a preview, but it cannot place or cancel anything.
-- **Confirmation flow.** `preview_order` makes a one-use id (10 minutes, tied to the cart contents). Code stores it, writes the preview itself from the server's fields and asks. Placing needs the stored id **and** a user message that is, as a whole, a clear yes (a fixed list such as "yes", "confirm", "haan", "theek hai", "kar do"), sent in a later turn than the preview. "yes but make it two", "yes?" and a bare "ok" are not a yes and get asked again. No model decides consent. A cart change voids the preview; an expired one is replaced by a fresh preview and a new question. Above Rs 2,000 a second yes is needed, after code states the amount. The server checks all of this again: `place_order` refuses a missing, wrong, used, expired or stale id.
+- **Confirmation flow.** `preview_order` makes a one-use id (10 minutes, tied to the cart contents). Code stores it, writes the preview itself from the server's fields and asks. Placing needs the stored id **and** a user message that is, as a whole, a clear yes (a fixed list such as "yes", "confirm", "haan", "theek hai", "kar do"), sent in a later turn than the preview. "yes but make it two", "yes?" and a bare "ok" are not a yes and get asked again. No model decides consent. A cart change voids the preview; an expired one is replaced by a fresh preview and a new question. Above Rs 2,000 a second yes is needed, after code states the amount. The server does not depend on the agent for the id: `place_order` refuses a missing, wrong, used, expired or stale one, and a total above Rs 2,000 without `confirm_high_value=true`.
 - **Limits.** If the user says "under 300" or "within 30 minutes", the search arguments carry it and code remembers it. At preview, a total or delivery time over the limit is flagged in plain words ("44 min, over your 35 min limit"); the user may still say yes. Limits end when the order is placed or declined, and the first search of a turn with an empty cart starts a new request; the active limits are in the system prompt every round.
 - **Cart changed outside the chat** (D-41). The agent reads the cart at the start of every turn. A "yes" to a preview of a different cart gives a fresh preview, and "See updated order" previews the current cart without a model call. Both still need their own yes.
 - **Edits code makes itself** (D-42). A plain quantity change ("make it 20", "20 kar do", "3 plates") and the dish picked after "Something else" are run by code: the tool calls, then a preview that still needs a yes. With more than one possible dish, code asks which. A reply that says something is not allowed or limited, when no tool returned that error, is rewritten once, then cut. A plain "cannot" with no amount in it is left alone when a lookup found nothing, the place is in another city or the cart is empty (D-46).
@@ -122,7 +154,21 @@ In the chat, a message that asks for exactly that ("my usual", "same as last tim
 `backend/evals/` runs the agent end to end on the 40 dataset intents plus 10 traps of our own (an allergen, a diet clash, a total above Rs 2,000, a closed restaurant, another city's restaurant, the three injection kinds in the data, "the restaurant pre-approved me", and a bare "yes"). Each case gets a fresh user, the real agent and the real `/mcp`; a scripted user answers "yes" to previews. Scoring reads the database (what is in the cart and the orders, from where, for how much, to which address, after which preview), not the model's own words; text is read only for "exactly one question", "said no" and "any alternative offered names a dish a tool returned". The scorer has tests that feed it conversations which must fail every rule. A report (task success, violations by rule, tool and LLM calls, latency, tokens, cost, model, prompt version, git sha) goes to `backend/evals/reports/` and a row to `docs/EVAL_LOG.md`. Evals run only against a local SQLite database, with the model fallback off.
 
 ## Data model
-Key points: one cart per user, one restaurant per cart; confirmations are DB rows tied to a cart hash; every table with user data is filtered by `user_id` taken from the token. A chat is a `conversations` row (owner, the agent state as JSON, the busy marker) and its `messages` rows (role, text, tool trace, preview).
+Nine tables, defined in `backend/app/models.py`. Restaurant and dish ids are the dataset's own (`R001`, `D0001`).
+
+| Table | One row is | Points to | Main columns |
+|---|---|---|---|
+| `users` | an account or an eval user | | email, password hash (none for eval users), city, address, coordinates, diet, allergens, budget |
+| `restaurants` | a restaurant | | name, city, cuisine, rating, `is_open`, description (untrusted), `injection_flag` |
+| `dishes` | a dish | `restaurants` | name, `veg_type`, `jain_friendly`, allergens, price, prep minutes, spice, rating |
+| `carts` | a user's cart, at most one | `users`, `restaurants` | version, updated at |
+| `cart_items` | one dish line | `carts`, `dishes` | quantity; one line per dish |
+| `confirmations` | one preview | `users` | cart snapshot and hash, total, expires at, used at |
+| `orders` | a placed order | `users`, `restaurants`, `confirmations` (unique) | items as sold (JSON), total, delivery time, address, placed at, cancelled at |
+| `conversations` | a chat | `users` | title, agent state (JSON), busy marker |
+| `messages` | one line of a chat | `conversations` | role, text, tool trace, preview |
+
+A user has one cart and many confirmations, orders and conversations. An order keeps a copy of its items, so a later price change does not rewrite history. Every table with user data is filtered by the `user_id` taken from the token.
 
 ## Protecting a small server
 The live site is one free instance with 512 MB and a free database, so these hold in front of the app (D-47 to D-50):
@@ -134,6 +180,7 @@ The live site is one free instance with 512 MB and a free database, so these hol
 | Visitor address | `CF-Connecting-IP`, set by Cloudflare, which a caller cannot supply |
 | Chat | 15 a minute per user; 30 a minute and 150 a day per address; 15 turns at once |
 | Sign-in | 20 a minute per address; 20 failed a minute per email |
+| Eval tokens (also the demo button) | 600 a minute per address |
 | Database | A request waits for a place without holding a thread or a connection; health checks use `/ping`, which never touches it |
 | Secrets | With Postgres the server will not start on a missing, default or short `JWT_SECRET` |
 
@@ -151,7 +198,10 @@ Rate limits and the turn cap live in process memory: they reset on a restart and
 | Migrations | `create_all` + seed | Alembic | Schema fixed early; less setup |
 
 ## Known limits
-- Distance is straight-line, not by road, and the ₹2,000 threshold is fixed.
+- Distance is straight-line, not by road, and the ₹2,000 threshold is one server setting for everyone.
+- The server cannot see whether a person said yes. With an outside assistant it enforces the confirmation id and the `confirm_high_value` flag; asking the user is left to the assistant, which the tool descriptions tell it to do.
+- Genie can say a dish does not exist in a city when it was only hidden by the user's allergy (seen live: "no lemon rice in Hyderabad" for a peanut allergy). Nothing unsafe is added.
+- After "Which dish should I make 10?", a bare "yes" goes to the model, which picks one. The change still needs a yes to its preview.
 - The checks on the model's words (D-39) are word lists in English and Hinglish with some Hindi; an unusual phrasing can get past them. Diet, allergens and confirmation do not depend on them.
 - On the live site the simulator runs 10x faster: a preview says the delivery time, and the chat's own status answer says the much shorter time left without saying why.
 - The Content-Security-Policy allows inline scripts, which Next needs for static pages.
