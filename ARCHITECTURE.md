@@ -100,7 +100,7 @@ In the chat, a message that asks for exactly that ("my usual", "same as last tim
 - **Signup.** Four steps (food, place, budget, account) held in one form; the browser's Back button goes back one step. `POST /api/auth/signup` is unchanged, and a refused field reopens its step. The password stays in the page's memory only.
 - **Counts before signing up.** `GET /api/catalog/summary?city=&diet=&allergens=&max_price=` is public and returns a dish count, a restaurant count and up to 3 sample dishes, from catalog data only. It uses the same `dish_allowed` rule as search, open restaurants only (a test compares the two), is rate limited per IP and cached in memory, since the catalog does not change while the server runs. If it fails, the signup steps show no number.
 - **Landing example.** The sample exchange is labelled "Example"; its dish, restaurant and price are real, and a test checks them against the dataset.
-- **Sent once.** A message is POSTed exactly once. If the stream breaks or the page reloads, the app only reads the conversation until the reply is there. A refused message (409, 429) goes back into the box. A "yes" cannot order twice even if typed again: the server's confirmation id is single-use.
+- **Sent once.** A message is POSTed exactly once. If the stream breaks or the page reloads, the app only reads the conversation until the reply is there. A refused message (409, 429, 503) goes back into the box. A "yes" cannot order twice even if typed again: the server's confirmation id is single-use.
 - **Cart buttons** (D-44). Every cart line has minus, plus and remove, with undo. A tap shows its number at once; requests go one at a time, carry the absolute quantity, and only the latest number per line is sent. An error shows on its line. A message waits for a change that is still on its way.
 - **Stale preview.** "Yes" is offered only while the cart still holds exactly what the preview lists. After a change (the buttons, the chat, a profile edit) the preview offers "See updated order" instead, which previews by code and still needs its own "yes".
 - **Quick replies.** Up to four buttons under the newest reply only, each sending an ordinary message.
@@ -124,6 +124,21 @@ In the chat, a message that asks for exactly that ("my usual", "same as last tim
 ## Data model
 Key points: one cart per user, one restaurant per cart; confirmations are DB rows tied to a cart hash; every table with user data is filtered by `user_id` taken from the token. A chat is a `conversations` row (owner, the agent state as JSON, the busy marker) and its `messages` rows (role, text, tool trace, preview).
 
+## Protecting a small server
+The live site is one free instance with 512 MB and a free database, so these hold in front of the app (D-47 to D-50):
+
+| Guard | Rule |
+|---|---|
+| Request size | Over 64 KB is 413 before it is held in memory, on every route and `/mcp` |
+| Null characters | 422 on REST, a tool error on `/mcp`, never a 500 |
+| Visitor address | `CF-Connecting-IP`, set by Cloudflare, which a caller cannot supply |
+| Chat | 15 a minute per user; 30 a minute and 150 a day per address; 15 turns at once |
+| Sign-in | 20 a minute per address; 20 failed a minute per email |
+| Database | A request waits for a place without holding a thread or a connection; health checks use `/ping`, which never touches it |
+| Secrets | With Postgres the server will not start on a missing, default or short `JWT_SECRET` |
+
+Rate limits and the turn cap live in process memory: they reset on a restart and are not shared between instances. `/mcp` has no limit of its own.
+
 ## Trade-offs
 | Decision | Chosen | Gave up | Why |
 |---|---|---|---|
@@ -140,6 +155,8 @@ Key points: one cart per user, one restaurant per cart; confirmations are DB row
 - The checks on the model's words (D-39) are word lists in English and Hinglish with some Hindi; an unusual phrasing can get past them. Diet, allergens and confirmation do not depend on them.
 - On the live site the simulator runs 10x faster: a preview says the delivery time, and the chat's own status answer says the much shorter time left without saying why.
 - The Content-Security-Policy allows inline scripts, which Next needs for static pages.
-- The free model tier allows about 12 requests a minute per model.
+- The free tiers support only a few people chatting at once: Google allows about 12 requests a minute per model (two models), with a daily cap, and one message usually needs two or three. Beyond that, replies slow down or say Genie is busy.
+- One address is allowed 150 chat messages a day, so people behind one office or college network share that.
+- Someone who knows an account's email, such as a shared demo login, can keep it locked for a minute at a time with wrong passwords.
 - A cart changed from another tab or an MCP client shows in the web app when the chat next previews or changes the cart, or on reload, not at once. A "yes" to the old preview gets a fresh one.
 - "Something else" can list fewer than three dishes when little alike fits the diet, allergens and limits.

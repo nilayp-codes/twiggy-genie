@@ -11,7 +11,7 @@ The backend is one Docker web service (FastAPI + the MCP server at `/mcp`) on Re
 | Variable | Required | What it does |
 |---|---|---|
 | `DATABASE_URL` | yes (deployed) | Postgres URL. `postgres://` and `postgresql://` are rewritten to `postgresql+psycopg://`; `?sslmode=require` is kept. Locally it falls back to SQLite (`sqlite:///./dev.db`). Use Neon's pooled (`-pooler`) host. |
-| `JWT_SECRET` | yes (deployed) | Signs login and eval tokens (HS256). Generate: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
+| `JWT_SECRET` | yes (deployed) | Signs login and eval tokens (HS256). With a Postgres database the server will not start if it is missing, the default, or under 32 characters. Generate: `python -c "import secrets; print(secrets.token_urlsafe(48))"` |
 | `PUBLIC_BASE_URL` | yes (deployed) | The service's public URL, e.g. `https://twiggy-genie-api.onrender.com`. The MCP server only accepts requests whose `Host` header matches this host (plus localhost), and builds its auth metadata URLs from it. If it is wrong or unset, `/mcp` answers `421` while `/health` still works. |
 | `ALLOWED_ORIGINS` | yes (deployed) | Comma-separated browser origins that may call the API (CORS); `*` is ignored. `render.yaml` sets the two Vercel addresses and `http://localhost:3000`. |
 | `GEMINI_API_KEY` | yes (deployed) | Google AI Studio key (free tier) used by the agent. |
@@ -24,6 +24,11 @@ The backend is one Docker web service (FastAPI + the MCP server at `/mcp`) on Re
 | `HIGH_VALUE_THRESHOLD` | no (default 2000) | A total above this (₹) needs a second explicit confirmation. |
 | `DELIVERY_SPEED_KMPH`, `PICKUP_BUFFER_MIN` | no (18, 5) | ETA = prep + ceil(km / speed * 60) + buffer. |
 | `DATA_DIR` | no | Folder with `restaurants.json` and `dishes.json`; empty = the bundled `backend/seed_data`. |
+| `MAX_CHAT_TURNS` | no (default 15) | Chat turns running at once; beyond it the user is told Genie is busy. |
+| `DB_POOL_SIZE`, `DB_MAX_OVERFLOW` | no (5, 10) | Database connections kept, and extra ones when busy. Requests beyond them wait their turn. |
+| `RATE_LIMIT_CHAT_PER_MIN`, `RATE_LIMIT_CHAT_IP_PER_MIN`, `RATE_LIMIT_CHAT_IP_PER_DAY` | no (15, 30, 150) | Chat messages per user, and per visitor address. |
+| `RATE_LIMIT_LOGIN_FAIL_PER_MIN` | no (20) | Wrong passwords per email. Right ones are not counted. |
+| `RATE_LIMIT_AUTH_PER_MIN`, `RATE_LIMIT_SUMMARY_PER_MIN`, `RATE_LIMIT_EVAL_TOKEN_PER_MIN` | no (20, 120, 600) | Per visitor address. |
 | `PORT` | set by Render | Port uvicorn listens on (default 8000 locally). |
 
 Never commit real values. `backend/.env.example` lists every variable.
@@ -37,7 +42,11 @@ Never commit real values. `backend/.env.example` lists every variable.
 
 Tables are created on startup (`Base.metadata.create_all`); there are no migrations.
 
-Free Render services sleep after about 15 minutes without traffic, and the first request after that takes up to a minute. `.github/workflows/keepalive.yml` pings `/health` every 10 minutes using the repo variable `BACKEND_URL`; GitHub's scheduler can lag, so an external pinger (for example cron-job.org on `<URL>/health`) is a good primary.
+Free Render services sleep after about 15 minutes without traffic, and the first request after that takes up to a minute. `.github/workflows/keepalive.yml` pings `/ping` every 10 minutes using the repo variable `BACKEND_URL`; GitHub's scheduler can lag, so an external pinger (for example cron-job.org on `<URL>/ping`) is a good primary.
+
+Point every automatic check at `/ping`, never `/health`: `/ping` does not touch the database, so the free database can sleep when nobody is using the site. `render.yaml` sets it as the health check path; if the service's settings in the Render dashboard still say `/health`, change them there.
+
+Per-address limits read `CF-Connecting-IP`, which Cloudflare (in front of every public Render web service) sets and will not accept from a caller (D-47). On a host without Cloudflare in front, change `client_ip` in `backend/app/routes/deps.py`.
 
 ## Frontend (Vercel)
 
