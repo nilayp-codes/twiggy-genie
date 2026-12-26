@@ -113,6 +113,26 @@ describe("runTurn", () => {
     expect([seen.posts, seen.loads, seen.draft, seen.state.items.length]).toEqual([1, 0, "a dosa", 0]);
   });
 
+  it("429 for the day: shows the server's words, not a talk about speed", async () => {
+    const words = "You have reached today's chat limit. Try again in about 5 hours.";
+    const limited = async () => {
+      throw new ApiError("RATE_LIMITED", words, 429, { retry_after_s: 17000, window: "day" });
+    };
+    const { seen, deps } = harness(limited);
+    await runTurn(SENT, "c1", deps);
+    expect([seen.state.notice, seen.draft]).toEqual([words, "a dosa"]);
+  });
+
+  it("503 when too many are chatting: the busy words, and the text back in the box", async () => {
+    const words = "Genie is busy, please try again in a little while. Your cart and this chat are saved.";
+    const full = async () => {
+      throw new ApiError("GENIE_BUSY", words, 503, { retry_after_s: 30 });
+    };
+    const { seen, deps } = harness(full);
+    await runTurn(SENT, "c1", deps);
+    expect([seen.state.notice, seen.draft, seen.posts, seen.state.items.length]).toEqual([words, "a dosa", 1, 0]);
+  });
+
   it("gives up after a while and still does not send again", async () => {
     const { seen, deps } = harness(async () => response(STARTED, true), [busy]);
     await runTurn(SENT, null, deps);

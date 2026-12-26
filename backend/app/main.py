@@ -14,7 +14,7 @@ from app.config import get_settings
 from app.db import init_db
 from app.guards import BodyLimit
 from app.mcp_server import create_mcp_app
-from app.ratelimit import RateLimiter
+from app.ratelimit import RateLimiter, Slots
 from app.routes import auth, cart, catalog, chat, eval_token, health, orders, orders_stream, profile, restaurants
 from app.routes.errors import install_error_handlers
 from app.seed import seed_if_empty
@@ -42,6 +42,9 @@ def create_app() -> FastAPI:
     app.state.chat = runtime
     app.state.order_streams = orders_stream.StreamRuntime()
     app.state.chat_limiter = RateLimiter(settings.rate_limit_chat_per_min)
+    app.state.chat_ip_limiter = RateLimiter(settings.rate_limit_chat_ip_per_min)
+    app.state.chat_day_limiter = RateLimiter(settings.rate_limit_chat_ip_per_day, window_s=24 * 3600)
+    app.state.chat_slots = Slots(settings.max_chat_turns)
     app.state.auth_limiter = RateLimiter(settings.rate_limit_auth_per_min)
     app.state.summary_limiter = RateLimiter(settings.rate_limit_summary_per_min)
     app.state.summary_cache = {}

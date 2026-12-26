@@ -31,6 +31,8 @@ export type Sent = { message: string; userMessagesBefore: number };
 function refusal(error: unknown): string {
   if (!(error instanceof ApiError)) return "Something went wrong. Please try again.";
   if (error.code === "RATE_LIMITED") {
+    // The day's limit can be hours away, and it is not about speed: the server words that one.
+    if (error.details.window === "day") return error.message;
     const wait = Number(error.details.retry_after_s) || 60;
     return `You are sending messages too quickly. Try again in ${wait} s.`;
   }

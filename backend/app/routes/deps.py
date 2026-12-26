@@ -1,6 +1,7 @@
 """Shared route dependencies: who is calling, and how often."""
 
 import ipaddress
+import math
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -26,11 +27,17 @@ def get_current_user(
     return user
 
 
-def enforce(limiter: RateLimiter, key: str) -> None:
+def _in_words(seconds: int) -> str:
+    if seconds < 120:
+        return f"{seconds} s"
+    return f"{math.ceil(seconds / 60)} min" if seconds < 7200 else f"about {math.ceil(seconds / 3600)} hours"
+
+
+def enforce(limiter: RateLimiter, key: str, refusal: str = "Too many requests.", **details: str) -> None:
     wait = limiter.hit(key)
     if wait is not None:
         raise DomainError(
-            ErrorCode.RATE_LIMITED, f"Too many requests. Try again in {wait} s.", {"retry_after_s": wait}
+            ErrorCode.RATE_LIMITED, f"{refusal} Try again in {_in_words(wait)}.", {"retry_after_s": wait, **details}
         )
 
 
@@ -50,6 +57,14 @@ def client_ip(request: Request) -> str:
     if ip.version == 6:  # one home or phone is given a whole /64, so count that as one visitor
         return str(ipaddress.ip_network(f"{ip}/64", strict=False).network_address)
     return str(ip)
+
+
+def limit_chat(request: Request, user_id: str) -> None:
+    """Per user, then per address: a minute's worth and a day's worth."""
+    state, ip = request.app.state, client_ip(request)
+    enforce(state.chat_limiter, user_id)
+    enforce(state.chat_ip_limiter, ip)
+    enforce(state.chat_day_limiter, ip, "You have reached today's chat limit.", window="day")
 
 
 def limit_auth(request: Request) -> None:

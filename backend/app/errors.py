@@ -40,6 +40,7 @@ class ErrorCode(StrEnum):
     CONVERSATION_NOT_FOUND = "CONVERSATION_NOT_FOUND"
     CONVERSATION_BUSY = "CONVERSATION_BUSY"
     BODY_TOO_LARGE = "BODY_TOO_LARGE"
+    GENIE_BUSY = "GENIE_BUSY"  # too many chat turns running at once
 
 
 class DomainError(Exception):

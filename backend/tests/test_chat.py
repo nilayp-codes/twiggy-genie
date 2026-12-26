@@ -28,7 +28,7 @@ from app.clock import utcnow
 from app.db import SessionLocal
 from app.main import create_app
 from app.models import Confirmation, Conversation, Order
-from app.ratelimit import RateLimiter
+from app.ratelimit import RateLimiter, Slots
 from app.routes import chat as chat_routes
 from tests.agent_fakes import ScriptedLLM, call, say
 
@@ -83,6 +83,9 @@ def server(_running: Server) -> Server:
     runtime = _running.app.state.chat
     runtime.heartbeat_s, runtime.turn_timeout_s = 15.0, 150.0
     _running.app.state.chat_limiter = RateLimiter(100)
+    _running.app.state.chat_ip_limiter = RateLimiter(1000)  # every test calls from 127.0.0.1
+    _running.app.state.chat_day_limiter = RateLimiter(1000)
+    _running.app.state.chat_slots = Slots(15)
     return _running
 
 
@@ -676,3 +679,88 @@ def test_the_carts_buttons_then_yes_never_places_the_old_order(server: Server) -
     chat(server, token, "yes", cid)
     (order,) = orders_of(token)
     assert order.items[0]["qty"] == 3
+
+
+# ---- limits per address and turns at once (D-48) ----------------------------------------------
+
+
+def send_from(server: Server, token: str, ip: str, message: str = "hi") -> httpx2.Response:
+    headers = {**auth(token), "CF-Connecting-IP": ip}
+    return httpx2.post(f"{server.url}/api/chat", json={"message": message}, headers=headers, timeout=30)
+
+
+def test_one_address_is_limited_whatever_account_it_uses(server: Server) -> None:
+    server.app.state.chat_ip_limiter = RateLimiter(2)
+    server.llm(say("Hello."), say("Hello."), say("Hello."))
+    codes = [send_from(server, new_token(server), "203.0.113.5").status_code for _ in range(3)]
+    assert codes == [200, 200, 429]
+    assert send_from(server, new_token(server), "203.0.113.6").status_code == 200  # someone else
+
+
+def test_the_days_limit_says_so(server: Server) -> None:
+    server.app.state.chat_day_limiter = RateLimiter(1, window_s=24 * 3600)
+    server.llm(say("Hello."))
+    token = new_token(server)
+    assert send_from(server, token, "203.0.113.5").status_code == 200
+    refused = send_from(server, token, "203.0.113.5")
+    assert refused.status_code == 429
+    assert refused.json()["message"] == "You have reached today's chat limit. Try again in about 24 hours."
+    assert refused.json()["details"]["window"] == "day"
+
+
+def wait_for_free_slots(server: Server) -> None:
+    deadline = time.time() + 15
+    while server.app.state.chat_slots.used:
+        assert time.time() < deadline, "a turn never gave its place back"
+        time.sleep(0.05)
+
+
+def test_a_full_house_is_told_genie_is_busy(server: Server) -> None:
+    server.app.state.chat_slots = Slots(1)
+    server.app.state.chat.llm = SlowLLM(1.5)
+    server.app.state.chat_limiter = RateLimiter(1)
+    a, b = new_token(server), new_token(server)
+    thread = threading.Thread(target=lambda: chat(server, a, "hi"))
+    thread.start()
+    deadline = time.time() + 10
+    while not server.app.state.chat_slots.used:
+        assert time.time() < deadline
+        time.sleep(0.02)
+    refused = send(server, b, "hi")
+    assert refused.status_code == 503 and refused.headers["retry-after"] == "30"
+    assert refused.json() == {"code": "GENIE_BUSY", "message": render.BUSY_TEXT, "details": {"retry_after_s": 30}}
+    assert httpx2.get(f"{server.url}/api/conversations", headers=auth(b), timeout=30).json() == []  # nothing saved
+    thread.join(30)
+    wait_for_free_slots(server)
+    server.llm(say("Hello."))
+    assert send(server, b, "hi").status_code == 200  # being turned away used up none of b's one message
+
+
+@pytest.mark.parametrize("llm", [FailingLLM(RuntimeError("boom")), FailingLLM(LLMUnavailable("down"))])
+def test_a_turn_that_fails_gives_its_place_back(server: Server, llm: FailingLLM) -> None:
+    server.app.state.chat.llm = llm
+    chat(server, new_token(server), "hi")
+    wait_for_free_slots(server)
+
+
+def test_a_turn_that_never_starts_gives_its_place_back(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    token = new_token(server)
+    assert send(server, token, "hi", "no-such-id").status_code == 404
+    assert server.app.state.chat_slots.used == 0
+
+    def broken(*_: Any) -> None:
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(chat_routes, "_begin", broken)
+    assert send(server, token, "hi").status_code == 500
+    assert server.app.state.chat_slots.used == 0
+
+
+def test_a_closed_tab_gives_the_place_back_when_the_turn_ends(server: Server) -> None:
+    server.app.state.chat.llm = SlowLLM(0.5)
+    token = new_token(server)
+    with httpx2.Client(timeout=30) as http:
+        with http.stream("POST", f"{server.url}/api/chat", json={"message": "hi"}, headers=auth(token)) as r:
+            assert r.status_code == 200
+    assert server.app.state.chat_slots.used == 1  # the turn runs on (D-31), so it keeps its place
+    wait_for_free_slots(server)

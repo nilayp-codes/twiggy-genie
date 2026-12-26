@@ -35,3 +35,20 @@ class RateLimiter:
                 return max(1, math.ceil(self.window_s - (now - calls[0])))
             calls.append(now)
             return None
+
+
+class Slots:
+    """A cap on things running at once. Only used on the event loop, so it needs no lock."""
+
+    def __init__(self, total: int) -> None:
+        self.total = total
+        self.used = 0
+
+    def full(self) -> bool:
+        return self.used >= self.total
+
+    def take(self) -> None:
+        self.used += 1
+
+    def release(self) -> None:
+        self.used -= 1

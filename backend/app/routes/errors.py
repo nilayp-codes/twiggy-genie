@@ -33,6 +33,7 @@ STATUS: dict[ErrorCode, int] = {
     ErrorCode.CONVERSATION_NOT_FOUND: 404,
     ErrorCode.CONVERSATION_BUSY: 409,
     ErrorCode.BODY_TOO_LARGE: 413,
+    ErrorCode.GENIE_BUSY: 503,
 }
 
 
@@ -42,7 +43,7 @@ async def _domain_error(_: Request, exc: Exception) -> Response:
     headers: dict[str, str] = {}
     if exc.code is ErrorCode.UNAUTHENTICATED:
         headers["WWW-Authenticate"] = "Bearer"
-    if exc.code is ErrorCode.RATE_LIMITED:
+    if exc.code in (ErrorCode.RATE_LIMITED, ErrorCode.GENIE_BUSY):
         headers["Retry-After"] = str(exc.details.get("retry_after_s", 60))
     return JSONResponse(exc.to_dict(), status_code=status, headers=headers)
 
