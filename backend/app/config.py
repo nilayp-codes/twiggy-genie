@@ -6,6 +6,10 @@ from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+DEV_JWT_SECRET = "dev-only-secret-change-me"  # for local runs and tests on SQLite
+MIN_JWT_SECRET_CHARS = 32
+
+
 def normalise_database_url(url: str) -> str:
     """Make a Neon/Render style URL work with SQLAlchemy + psycopg 3.
 
@@ -24,8 +28,8 @@ class Settings(BaseSettings):
 
     # SQLite is a local-dev fallback only; deployed environments use Postgres.
     database_url: str = "sqlite:///./dev.db"
-    # Dev-only default so tests and local runs work; deployments must set it.
-    jwt_secret: str = "dev-only-secret-change-me"
+    # Dev-only default so tests and local runs work; with Postgres the server refuses it (below).
+    jwt_secret: str = DEV_JWT_SECRET
     jwt_expire_days: int = 7
     public_base_url: str = "http://localhost:8000"
     allowed_origins: str = "http://localhost:3000"  # CORS: comma separated; "*" is ignored
@@ -83,6 +87,19 @@ class Settings(BaseSettings):
     @classmethod
     def _fix_db_url(cls, v: str) -> str:
         return normalise_database_url(v)
+
+
+def require_real_jwt_secret(settings: Settings) -> None:
+    """On a real database, refuse to start with a secret someone could guess: anyone who knows it can
+    sign a token for any user. The message names the variable and never its value."""
+    if not settings.database_url.startswith("postgresql"):
+        return
+    secret = settings.jwt_secret
+    if secret == DEV_JWT_SECRET or len(secret) < MIN_JWT_SECRET_CHARS:
+        raise RuntimeError(
+            f"JWT_SECRET is missing, the default, or under {MIN_JWT_SECRET_CHARS} characters. "
+            "Set a long random value before starting with a Postgres database."
+        )
 
 
 @lru_cache

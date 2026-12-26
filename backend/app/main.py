@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.agent.llm import LLMClient
 from app.agent.mcp_client import McpToolClient
 from app.agent.web_turn import ChatRuntime
-from app.config import get_settings
+from app.config import get_settings, require_real_jwt_secret
 from app.db import init_db
 from app.guards import BodyLimit, RejectNulls
 from app.mcp_server import create_mcp_app
@@ -25,6 +25,7 @@ logging.basicConfig(level=logging.INFO)  # so the startup seed's timing line sho
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    require_real_jwt_secret(settings)
     mcp, mcp_app = create_mcp_app()
     # One LLM client for every user: the request throttle and the quota memory must be shared.
     runtime = ChatRuntime(llm=LLMClient(settings), tool_client=McpToolClient)
