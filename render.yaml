@@ -7,7 +7,7 @@ services:
     dockerfilePath: ./Dockerfile
     plan: free
     region: singapore
-    healthCheckPath: /health
+    healthCheckPath: /ping
     envVars:
       - key: DATABASE_URL
         sync: false

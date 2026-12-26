@@ -1,4 +1,5 @@
-"""GET /health: liveness, catalog state, database kind and memory, so a deploy can be checked from outside."""
+"""GET /health: liveness, catalog state, database kind and memory, so a deploy can be checked from outside.
+GET /ping: liveness only, for the pingers that run all day."""
 
 import logging
 import re
@@ -35,6 +36,18 @@ class HealthResponse(BaseModel):
     database: str  # "postgresql" on the live site; "sqlite" is the local default
     memory_mb: int | None
     peak_memory_mb: int | None
+
+
+class PingResponse(BaseModel):
+    ok: bool
+
+
+# The host's health check and the keep-alive pinger call this every few seconds or minutes. It never
+# touches the database, so they cannot keep a free Neon database awake. `async`: it answers even when
+# every worker thread is busy.
+@router.get("/ping")
+async def ping() -> PingResponse:
+    return PingResponse(ok=True)
 
 
 @router.get("/health")
