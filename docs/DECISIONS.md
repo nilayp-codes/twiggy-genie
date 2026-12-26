@@ -282,7 +282,7 @@ Alternatives: counters in the database (a write per request); a CAPTCHA (a new s
 
 ## D-49 · A request waits for a database place on the event loop · 2026-12-26
 Decision: `get_db` is async and first takes one of `pool size - 5` places (10 with the defaults); the other 5 connections are for code that opens and closes its own session within one thread job (MCP tools, chat saves, stream reads). The chat and order streams use `get_streaming_user`, which holds no session while streaming. `DB_POOL_SIZE` and `DB_MAX_OVERFLOW` set the pool; the defaults stay 5 and 10.
-Why: a load test with 100 users browsing gave 128 responses with 500 and a p95 of 62 s. FastAPI keeps a `def` route's session until the reply is built, building it needs a worker thread, and all 40 threads were waiting for a connection: a deadlock that only the 30 s pool timeout broke. After: 700 of 700 answered, p95 4.0 s.
+Why: a load test with 100 users browsing gave 128 responses with 500 and a p95 of 62 s (238 of the 700 requests failed in all: those 128, 107 dropped connections and 3 others; added 2026-12-26). FastAPI keeps a `def` route's session until the reply is built, building it needs a worker thread, and all 40 threads were waiting for a connection: a deadlock that only the 30 s pool timeout broke. After: 700 of 700 answered, p95 4.0 s.
 Alternatives: a bigger pool (more requests than connections would deadlock again, only later); no limit on overflow (a burst opens as many connections as there are requests); closing the session inside every route (16 places to remember); `Depends(..., scope="function")` (the reply is built inside that scope too).
 
 ## D-50 · Refused at the door: large bodies, null characters, weak secrets · 2026-12-26
@@ -294,7 +294,7 @@ Alternatives: `BaseHTTPMiddleware` (sits in front of streamed replies); `Connect
 - MCP SDK 2.x Streamable HTTP mount + stateless mode: answered, D-8.
 - MCP auth: SDK hook vs own middleware: answered, D-9.
 - Python MCP client over HTTP with Authorization header: answered, D-10.
-- Claude Desktop remote server setup: answered for the bridge route, see docs/DEPLOY.md. `mcp-remote --header` with the value in `env` connects to the live `/mcp`. With a valid Bearer header the server never answers 401, so `mcp-remote` does not start its OAuth flow (it only reads our discovery document, which has no authorization endpoint behind it). The Connectors screen (OAuth only) would not work with our static tokens. Still to confirm inside the real app.
+- Claude Desktop remote server setup: answered for the bridge route, see docs/DEPLOY.md. `mcp-remote --header` with the value in `env` connects to the live `/mcp`. With a valid Bearer header the server never answers 401, so `mcp-remote` does not start its OAuth flow (it only reads our discovery document, which has no authorization endpoint behind it). The Connectors screen (OAuth only) would not work with our static tokens. Confirmed inside the Claude Desktop app on 2026-12-26: a preview, then a placed order after a yes (`docs/img/claude-desktop.png`).
 - LiteLLM tool calling and cost: answered, D-22. Streaming plus tool calls: open (the CLI in this step is non-streaming).
 - Direct Gemini route with real calls: done 2026-12-22 except a real 429 (D-22).
 - Dataset fields / open hours / intents format: done, see DATASET_NOTES.md, D-6, D-7
