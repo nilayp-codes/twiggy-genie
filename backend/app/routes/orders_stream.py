@@ -22,7 +22,7 @@ from app.db import SessionLocal
 from app.errors import DomainError, ErrorCode
 from app.models import User
 from app.routes.chat import HEARTBEAT, SSE_HEADERS, sse
-from app.routes.deps import get_current_user
+from app.routes.deps import get_streaming_user
 from app.schemas import OrderView
 from app.services import orders
 from app.services.simulator import OrderStatus
@@ -122,7 +122,7 @@ class _SlotStream(StreamingResponse):
 
 
 @router.get("/{order_id}/stream")
-async def stream(order_id: str, request: Request, user: User = Depends(get_current_user)) -> StreamingResponse:
+async def stream(order_id: str, request: Request, user: User = Depends(get_streaming_user)) -> StreamingResponse:
     """Errors before the stream starts (401, 404, 429) are ordinary JSON."""
     runtime: StreamRuntime = request.app.state.order_streams
     user_id = user.id

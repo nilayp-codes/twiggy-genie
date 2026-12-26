@@ -4,6 +4,7 @@ import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
+import anyio
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -11,7 +12,7 @@ from app.agent.llm import LLMClient
 from app.agent.mcp_client import McpToolClient
 from app.agent.web_turn import ChatRuntime
 from app.config import get_settings, require_real_jwt_secret
-from app.db import init_db
+from app.db import init_db, request_slots
 from app.guards import BodyLimit, RejectNulls
 from app.mcp_server import create_mcp_app
 from app.ratelimit import RateLimiter, Slots
@@ -41,6 +42,7 @@ def create_app() -> FastAPI:
 
     app = FastAPI(title="Twiggy Genie", lifespan=lifespan)
     app.state.chat = runtime
+    app.state.db_slots = anyio.Semaphore(request_slots())
     app.state.order_streams = orders_stream.StreamRuntime()
     app.state.login_limiter = RateLimiter(settings.rate_limit_login_fail_per_min)
     app.state.chat_limiter = RateLimiter(settings.rate_limit_chat_per_min)

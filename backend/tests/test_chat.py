@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
 
+import anyio
 import httpx2
 import pytest
 import uvicorn
@@ -763,4 +764,16 @@ def test_a_closed_tab_gives_the_place_back_when_the_turn_ends(server: Server) ->
         with http.stream("POST", f"{server.url}/api/chat", json={"message": "hi"}, headers=auth(token)) as r:
             assert r.status_code == 200
     assert server.app.state.chat_slots.used == 1  # the turn runs on (D-31), so it keeps its place
+    wait_for_free_slots(server)
+
+
+def test_an_open_chat_stream_holds_no_database_place(server: Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server.app.state, "db_slots", anyio.Semaphore(1), raising=False)
+    server.app.state.chat.llm = SlowLLM(3.0)
+    token = new_token(server)
+    with httpx2.Client(timeout=30) as http:
+        with http.stream("POST", f"{server.url}/api/chat", json={"message": "hi"}, headers=auth(token)) as r:
+            assert r.status_code == 200
+            # The only place is free while the reply is still being written.
+            assert httpx2.get(f"{server.url}/api/cart", headers=auth(token), timeout=2).status_code == 200
     wait_for_free_slots(server)

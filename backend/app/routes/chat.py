@@ -21,7 +21,7 @@ from app.db import SessionLocal, get_db
 from app.errors import DomainError, ErrorCode
 from app.models import User
 from app.ratelimit import Slots
-from app.routes.deps import bearer, get_current_user, limit_chat
+from app.routes.deps import bearer, get_current_user, get_streaming_user, limit_chat
 from app.schemas import ChatRequest, ConversationDetail, ConversationSummary
 
 router = APIRouter(prefix="/api")
@@ -81,7 +81,7 @@ async def _start_turn(
 async def chat(
     body: ChatRequest,
     request: Request,
-    user: User = Depends(get_current_user),
+    user: User = Depends(get_streaming_user),
     credentials: HTTPAuthorizationCredentials = Depends(bearer),
 ) -> StreamingResponse:
     """Errors before the stream starts (401, 404, 409 busy, 422, 429, 503) are ordinary JSON."""

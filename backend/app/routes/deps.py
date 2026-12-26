@@ -8,7 +8,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.auth import decode_token
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.errors import DomainError, ErrorCode
 from app.models import User
 from app.ratelimit import RateLimiter
@@ -16,15 +16,26 @@ from app.ratelimit import RateLimiter
 bearer = HTTPBearer(auto_error=False)  # auto_error off: we answer 401 in our own error shape
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)
-) -> User:
+def _user_of(db: Session, credentials: HTTPAuthorizationCredentials | None) -> User:
     user_id = decode_token(credentials.credentials) if credentials else None
     user = db.get(User, user_id) if user_id else None
     db.commit()  # end the read: a long (streaming) request must not hold a pool connection
     if user is None:
         raise DomainError(ErrorCode.UNAUTHENTICATED, "Missing or invalid token.")
     return user
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer), db: Session = Depends(get_db)
+) -> User:
+    return _user_of(db, credentials)
+
+
+def get_streaming_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer)) -> User:
+    """For replies that stay open for minutes: the session is closed before the route runs, because
+    get_db would keep its place until the stream ends."""
+    with SessionLocal() as db:
+        return _user_of(db, credentials)
 
 
 def _in_words(seconds: int) -> str:

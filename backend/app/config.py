@@ -32,6 +32,9 @@ class Settings(BaseSettings):
     jwt_secret: str = DEV_JWT_SECRET
     jwt_expire_days: int = 7
     public_base_url: str = "http://localhost:8000"
+    # Connections this process keeps to the database: `size`, plus up to `overflow` more when busy.
+    db_pool_size: int = Field(default=5, ge=1)
+    db_max_overflow: int = Field(default=10, ge=0)
     allowed_origins: str = "http://localhost:3000"  # CORS: comma separated; "*" is ignored
 
     # In-memory rate limits, per minute (D-28). They reset when the server restarts.
